@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import shutil
 from pathlib import Path
 
 from . import sandbox
@@ -50,8 +51,13 @@ class Workspaces:
         path = self.path(task_id)
         self.tasks.mkdir(parents=True, exist_ok=True)
         source = self.projects / repo
+        try:
+            base = await git("rev-parse", "--verify", "-q", "HEAD", cwd=source)
+        except RuntimeError:
+            raise RuntimeError(f"{repo} has no commits yet. Make one first.") from None
+        # A task with no starting commit never ran, so a leftover folder is safe to redo.
+        shutil.rmtree(path, ignore_errors=True)
         await git("clone", "-q", "--no-hardlinks", str(source), str(path), cwd=self.tasks)
-        base = await git("rev-parse", "HEAD", cwd=source)
         await self.inside(task_id, f"git checkout -q -b {self.branch(task_id)}")
         return base
 
