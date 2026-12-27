@@ -22,7 +22,20 @@ Hermes's transfer suggestions. See the [design](docs/design.md) for the plan.
 | `/new-task` | New task in the same harness |
 | `/status` | Show which harness is open |
 
-## Setup
+## Use it inside an existing Hermes bot
+
+    ln -s "$PWD/plugin" ~/.hermes/plugins/switchboard
+    hermes plugins enable switchboard
+    hermes gateway restart
+
+No new bot or token is needed. In this mode Hermes is the real Hermes and the
+other harnesses are echoes. Transfer fresh with `/transfer-to-codex fresh`, and
+use `/harness` to see who is open. Attachments are not forwarded yet.
+
+To remove it: `hermes plugins disable switchboard`, then restart the gateway.
+
+## Run as a separate bot instead
+
 
 1. In the Discord Developer Portal, create an application and bot. Turn on
    **Message Content Intent**.
