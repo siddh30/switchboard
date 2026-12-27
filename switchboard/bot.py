@@ -1,22 +1,98 @@
 """Discord front end. All routing decisions live in valve.py."""
 
+import asyncio
 import logging
 import os
+import time
 
 import discord
 from discord import app_commands
-from dotenv import load_dotenv
 
-from .adapters import HARNESSES, echo_adapters
-from .store import Store
-from .valve import BOT, Reply, Valve
+from .config import build_valve
+from .valve import BOT, DEFAULT, Reply
 
 log = logging.getLogger(__name__)
 NO_PINGS = discord.AllowedMentions.none()
+HARNESSES = {"opencode": "OpenCode", "codex": "Codex", "openhands": "OpenHands"}
 
 
 def ids(value):
     return {int(v) for v in value.split(",") if v.strip()}
+
+
+def chunks(text, size=1900):
+    return [text[i:i + size] for i in range(0, len(text), size)] or ["(empty reply)"]
+
+
+class Progress:
+    """One message, edited at most every 2 seconds, showing the latest steps."""
+
+    def __init__(self, channel, title):
+        self.channel, self.title = channel, title
+        self.lines, self.message, self.edited, self.started = [], None, 0.0, time.monotonic()
+
+    def text(self, state="⏳"):
+        seconds = int(time.monotonic() - self.started)
+        head = f"{state} {self.title} · {seconds // 60}m {seconds % 60:02d}s"
+        steps = "\n".join(f"• {line[:150]}" for line in self.lines[-5:])
+        return f"{head}\n{steps}".replace("```", "'''")
+
+    async def __call__(self, line):
+        self.lines.append(" ".join(line.split()))
+        if time.monotonic() - self.edited >= 2:
+            await self.push()
+
+    async def push(self, state="⏳"):
+        self.edited = time.monotonic()
+        try:
+            if self.message:
+                await self.message.edit(content=self.text(state))
+            else:
+                self.message = await self.channel.send(self.text(state))
+        except discord.HTTPException:
+            log.warning("could not update progress")
+
+    async def heartbeat(self):
+        while True:
+            await asyncio.sleep(20)
+            await self.push()
+
+
+class Offer(discord.ui.View):
+    """Hermes suggested another harness. Only you turn the valve."""
+
+    def __init__(self, bot, harness, task_text):
+        super().__init__(timeout=3600)
+        self.bot, self.harness, self.task_text = bot, harness, task_text
+        label = HARNESSES[harness]
+        for text, style, action in (
+            (f"Transfer to {label}", discord.ButtonStyle.primary, "context"),
+            ("Transfer fresh", discord.ButtonStyle.secondary, "fresh"),
+            (f"Delegate to {label}", discord.ButtonStyle.secondary, "delegate"),
+            ("Stay", discord.ButtonStyle.secondary, "stay"),
+        ):
+            button = discord.ui.Button(label=text, style=style)
+            button.callback = self.choose(action)
+            self.add_item(button)
+
+    def choose(self, action):
+        async def callback(interaction):
+            if interaction.user.id not in self.bot.allowed_users:
+                await interaction.response.send_message("Not allowed.", ephemeral=True)
+                return
+            self.stop()
+            await interaction.response.edit_message(view=None)
+            valve, key = self.bot.valve, str(interaction.channel.id)
+            if action == "delegate":
+                await self.bot.perform(interaction.channel, f"{HARNESSES[self.harness]} working",
+                                       lambda p: valve.delegate(key, self.harness, self.task_text, p))
+            elif action != "stay":
+                await self.bot.perform(
+                    interaction.channel, "Transferring",
+                    lambda p: valve.transfer(key, self.harness, action == "fresh",
+                                             self.task_text, p))
+
+        return callback
 
 
 class Switchboard(discord.Client):
@@ -38,13 +114,18 @@ class Switchboard(discord.Client):
 
     async def setup_hook(self):
         if self.guild:
+            # Server commands appear at once. Drop older global ones so none show twice.
             self.tree.copy_global_to(guild=self.guild)
+            self.tree.clear_commands(guild=None)
+            await self.tree.sync()
         await self.tree.sync(guild=self.guild)
+
+    async def on_ready(self):
+        log.info("connected as %s", self.user)
 
     async def post(self, channel, reply):
         """Post under the harness's name via a webhook, else prefix the name."""
         label = self.valve.label(reply.speaker)
-        chunks = [reply.text[i:i + 1900] for i in range(0, len(reply.text), 1900)] or ["(empty)"]
         webhook, extra = None, {}
         if reply.speaker != BOT:
             parent = channel.parent if isinstance(channel, discord.Thread) else channel
@@ -53,35 +134,59 @@ class Switchboard(discord.Client):
                     hooks = await parent.webhooks()
                     webhook = next((h for h in hooks if h.user == self.user), None)
                     webhook = webhook or await parent.create_webhook(name="switchboard")
-                except discord.Forbidden:
+                except discord.HTTPException:
                     webhook = None
             if isinstance(channel, discord.Thread):
                 extra["thread"] = channel
-        for chunk in chunks:
+        for chunk in chunks(reply.text):
             if webhook:
                 await webhook.send(chunk, username=label, allowed_mentions=NO_PINGS, **extra)
+            elif reply.speaker == BOT:
+                await channel.send(chunk)
             else:
                 await channel.send(f"**{label}**  {chunk}")
+        if reply.suggestion and reply.suggestion[0] in HARNESSES:
+            harness, task_text = reply.suggestion
+            await channel.send(f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
+                               view=Offer(self, harness, task_text))
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
         key = str(channel.id)
-        text = self.valve.status(key)
-        message_id = self.valve.store.status_message(key)
+        text, message_id = self.valve.status(key), self.valve.store.thread(key)["status_message_id"]
         try:
             if message_id:
-                await channel.get_partial_message(int(message_id)).edit(content=text)
-                return
-        except discord.NotFound:
-            pass
-        except discord.Forbidden:
-            return
-        try:
+                try:
+                    await channel.get_partial_message(int(message_id)).edit(content=text)
+                    return
+                except discord.NotFound:
+                    pass
             message = await channel.send(text)
-            self.valve.store.set_status_message(key, str(message.id))
+            self.valve.store.set_thread(key, "status_message_id", str(message.id))
             await message.pin()
-        except discord.Forbidden:
-            log.info("no permission to pin the status message")
+        except discord.HTTPException:
+            log.info("could not pin or update the status message")
+
+    async def perform(self, channel, title, action):
+        """Run a valve action with live progress, then post what it returns."""
+        if self.valve.busy(str(channel.id)):
+            await self.post(channel, Reply(BOT, "⏳ Still working on your last request. /stop"
+                                                " to cancel it."))
+            return
+        progress = Progress(channel, title)
+        heartbeat = asyncio.create_task(progress.heartbeat())
+        try:
+            async with channel.typing():
+                replies = await action(progress)
+        finally:
+            heartbeat.cancel()
+        if progress.message:
+            await progress.push("✔️")
+        before = self.valve.store.thread(str(channel.id))["status_message_id"]
+        for reply in replies:
+            await self.post(channel, reply)
+        if before or self.valve.active(str(channel.id)) != DEFAULT:
+            await self.update_status(channel)
 
     async def on_message(self, message):
         if message.author.bot or message.webhook_id or not message.content:
@@ -91,82 +196,86 @@ class Switchboard(discord.Client):
         called = self.user in message.mentions
         if not called and not self.listening(message.channel):
             return
-        self.valve.store.join(str(message.channel.id))
+        key = str(message.channel.id)
+        self.valve.store.join(key)
         text = message.content
         for mention in (f"<@{self.user.id}>", f"<@!{self.user.id}>"):
             text = text.replace(mention, "")
         text = text.strip()
         if not text:
-            await self.post(message.channel, Reply(BOT, self.valve.status(str(message.channel.id))))
+            await self.post(message.channel, Reply(BOT, self.valve.status(key)))
             return
-        async with message.channel.typing():
-            replies = await self.valve.message(str(message.channel.id), text)
-        for reply in replies:
-            await self.post(message.channel, reply)
+        title = f"{self.valve.label(self.valve.active(key))} working"
+        await self.perform(message.channel, title,
+                           lambda p: self.valve.message(key, text, p))
 
-    async def run_command(self, interaction, action, switches=True):
+    async def command(self, interaction, title, action):
         if interaction.user.id not in self.allowed_users:
             await interaction.response.send_message("Not allowed.", ephemeral=True)
             return
-        await interaction.response.defer(thinking=True)
         key = str(interaction.channel.id)
         self.valve.store.join(key)
-        replies = await action(key)
-        await interaction.followup.send("\n".join(r.text for r in replies)[:1900])
-        if switches:
-            self.valve.store.set_active(key, self.valve.active(key))
-            await self.update_status(interaction.channel)
+        await interaction.response.send_message(f"`/{interaction.command.name}`")
+        await self.perform(interaction.channel, title, lambda p: action(key, p))
+
+    def _add(self, name, description, callback):
+        self.tree.add_command(app_commands.Command(
+            name=name, description=description, callback=callback))
 
     def _register(self):
+        valve = self.valve
         for name, label in HARNESSES.items():
-            if name != "hermes":
-                self._add_transfer(name, label)
+            self._add_transfer(name, label)
 
-        for command, action, help_text in (
-            ("task-complete", self.valve.task_complete, "Save a summary and return to Hermes"),
-            ("reset-harness", self.valve.reset_harness, "Return to Hermes without a summary"),
-            ("new-task", self.valve.new_task, "New task in the same harness"),
-        ):
-            self._add_simple(command, action, help_text)
+        async def task_complete(interaction: discord.Interaction):
+            await self.command(interaction, "Completing task",
+                               lambda key, p: valve.task_complete(key, p))
 
-        @self.tree.command(name="status", description="Show which harness is open")
+        async def reset_harness(interaction: discord.Interaction):
+            await self.command(interaction, "Resetting", lambda key, p: valve.reset_harness(key))
+
+        async def new_task(interaction: discord.Interaction):
+            await self.command(interaction, "New task", lambda key, p: valve.new_task(key))
+
+        async def repo(interaction: discord.Interaction, name: str = "", new: bool = False):
+            await self.command(interaction, "Project",
+                               lambda key, p: valve.choose_repo(key, name or None, new))
+
         async def status(interaction: discord.Interaction):
-            async def show(key):
-                return [Reply(BOT, self.valve.status(key))]
-            await self.run_command(interaction, show, switches=False)
+            if interaction.user.id in self.allowed_users:
+                await interaction.response.send_message(valve.status(str(interaction.channel.id)))
+
+        async def stop(interaction: discord.Interaction):
+            if interaction.user.id in self.allowed_users:
+                reply = valve.stop(str(interaction.channel.id))[0]
+                await interaction.response.send_message(reply.text)
+
+        self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
+        self._add("reset-harness", "Return to Hermes without a summary", reset_harness)
+        self._add("new-task", "Start a new task in this harness", new_task)
+        self._add("repo", "Choose or create the project for this thread", repo)
+        self._add("status", "Show which harness is open", status)
+        self._add("stop", "Cancel what is running here", stop)
 
     def _add_transfer(self, name, label):
-        @app_commands.describe(fresh="Start a new session with no context")
         async def callback(interaction: discord.Interaction, fresh: bool = False):
-            await self.run_command(
-                interaction, lambda key: self.valve.transfer(key, name, fresh))
+            await self.command(
+                interaction, "Transferring",
+                lambda key, p: self.valve.transfer(key, name, fresh, None, p))
 
-        self.tree.add_command(app_commands.Command(
-            name=f"transfer-to-{name}", description=f"Open {label}", callback=callback))
-
-    def _add_simple(self, command, action, help_text):
-        async def callback(interaction: discord.Interaction):
-            await self.run_command(interaction, action)
-
-        self.tree.add_command(app_commands.Command(
-            name=command, description=help_text, callback=callback))
+        self._add(f"transfer-to-{name}", f"Open {label}", callback)
 
 
 def main():
-    load_dotenv()
     logging.basicConfig(level=logging.INFO)
+    valve = build_valve()
     token = os.getenv("DISCORD_TOKEN")
     users = ids(os.getenv("ALLOWED_USER_IDS", ""))
     if not token or not users:
         raise SystemExit("Set DISCORD_TOKEN and ALLOWED_USER_IDS in .env")
-    store = Store(os.getenv("SWITCHBOARD_DB", "switchboard.db"))
     guild = os.getenv("DISCORD_GUILD_ID", "").strip()
-    Switchboard(
-        Valve(store, echo_adapters(store)),
-        users,
-        ids(os.getenv("ALLOWED_CHANNEL_IDS", "")),
-        int(guild) if guild else None,
-    ).run(token, log_handler=None)
+    Switchboard(valve, users, ids(os.getenv("ALLOWED_CHANNEL_IDS", "")),
+                int(guild) if guild else None).run(token, log_handler=None)
 
 
 if __name__ == "__main__":

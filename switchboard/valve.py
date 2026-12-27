@@ -1,8 +1,8 @@
 """The valve: exactly one harness is open per thread. Code decides, not a model."""
 
 import asyncio
-import json
 import logging
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -10,21 +10,51 @@ DEFAULT = "hermes"
 BOT = "switchboard"
 log = logging.getLogger(__name__)
 
+SUGGESTION = re.compile(r"^\W*SUGGEST:\s*(opencode|codex|openhands)\s*\|\s*(.+?)\W*$",
+                        re.IGNORECASE | re.MULTILINE)
+SUMMARIZE = ("Summarize this conversation for a colleague taking over, in at most 8 short "
+             "bullet points: the goal, decisions made, what is done and what is left. "
+             "Reply with the summary only and do not use any tools.")
+INSTRUCTIONS = {
+    "hermes": (
+        "You are Hermes behind Switchboard. You handle chat, research, planning and other "
+        "non-coding work. You never write or change code, review code or run long "
+        "engineering tasks, even if asked to do it yourself. Instead, briefly say who "
+        "should, and end your reply with one line:\n"
+        "SUGGEST: <opencode|codex|openhands> | <one-sentence task>\n"
+        "opencode writes and fixes code, codex reviews code without editing, openhands "
+        "does long multi-step engineering tasks. Add that line only for such work."),
+    "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
+                "branch. Do not push. If a decision is the user's to make, ask and stop.",
+    "codex": "You are the reviewer. /work is read-only: report findings with file and "
+             "line, do not try to edit. Compare against commit {base}.",
+    "openhands": "You handle long multi-step tasks. Work only in /work, a git clone on the "
+                 "task branch. Do not push.",
+}
+
 
 @dataclass
 class Reply:
     speaker: str  # a harness name, or BOT for the valve's own notices
     text: str
+    suggestion: tuple | None = None  # (harness, task) that the user may approve
+
+
+async def silent(_):
+    pass
 
 
 class Valve:
-    def __init__(self, store, adapters):
-        self.store = store
-        self.adapters = adapters
+    def __init__(self, store, adapters, workspaces, tests=None, limit=2):
+        self.store, self.adapters, self.workspaces = store, adapters, workspaces
+        self.tests = tests or {}  # repo name -> test command
         self.locks = defaultdict(asyncio.Lock)
+        self.slots = asyncio.Semaphore(limit)
+        self.running = {}  # thread_id -> asyncio task, for /stop
 
+    # --- small helpers ---
     def active(self, thread_id):
-        return self.store.active(thread_id) or DEFAULT
+        return self.store.thread(thread_id)["active"]
 
     def label(self, name):
         return self.adapters[name].label if name in self.adapters else "Switchboard"
@@ -32,131 +62,249 @@ class Valve:
     def busy(self, thread_id):
         return self.locks[thread_id].locked()
 
-    async def _session(self, thread_id, name, brief=None):
-        session_id = self.store.session(thread_id, name)
-        if session_id is None:
-            session_id = await self.adapters[name].start(brief)
-            self.store.set_session(thread_id, name, session_id)
-        elif brief:
-            await self.adapters[name].add_context(session_id, brief)
-        return session_id
-
-    async def message(self, thread_id, text):
-        async with self.locks[thread_id]:
-            name = self.active(thread_id)
-            try:
-                session_id = await self._session(thread_id, name)
-                return [Reply(name, await self.adapters[name].send(session_id, text))]
-            except Exception:
-                log.exception("send to %s failed", name)
-                return [self._notice(f"⚠️ {self.label(name)} failed. You're still with it; "
-                                     "try again or /reset-harness.")]
-
-    async def transfer(self, thread_id, target, fresh=False):
-        if target not in self.adapters:
-            return [self._notice(f"Unknown harness: {target}")]
-        if self.busy(thread_id):
-            return [self._busy()]
-        async with self.locks[thread_id]:
-            source = self.active(thread_id)
-            if source == target and not fresh:
-                return [self._notice(f"You're already with {self.label(target)}.")]
-
-            brief = ""
-            source_session = self.store.session(thread_id, source)
-            if not fresh and source_session:
-                try:
-                    brief = await self.adapters[source].summarize(source_session)
-                except Exception:
-                    log.exception("summary from %s failed", source)
-                    return [self._notice(
-                        f"⚠️ Couldn't summarize. You're still with {self.label(source)}. "
-                        "Transfer with fresh to go without context.")]
-
-            try:
-                adapter = self.adapters[target]
-                session_id = None if fresh else self.store.session(thread_id, target)
-                if session_id is None:
-                    session_id = await adapter.start(brief or None)
-                elif brief:
-                    await adapter.add_context(session_id, brief)
-            except Exception:
-                log.exception("transfer to %s failed", target)
-                return [self._notice(f"⚠️ Couldn't reach {self.label(target)}. "
-                                     f"You're still with {self.label(source)}.")]
-
-            # Only now, with a working session, is the pipe switched.
-            self.store.set_session(thread_id, target, session_id)
-            self.store.set_active(thread_id, target)
-            if target != DEFAULT and self.store.open_task(thread_id) is None:
-                self.store.new_task(thread_id)
-
-            mode = "fresh session" if fresh else "with context" if brief else "no context yet"
-            text = f"🔀 Transferred to {self.label(target)} ({mode})"
-            if brief:
-                text += f"\n{brief}"
-            return [self._notice(text)]
-
-    async def task_complete(self, thread_id):
-        if self.busy(thread_id):
-            return [self._busy()]
-        async with self.locks[thread_id]:
-            name = self.active(thread_id)
-            task_id = self.store.open_task(thread_id)
-            if name == DEFAULT or task_id is None:
-                return [self._notice("No task to complete here. Transfer to a harness first.")]
-            try:
-                session_id = self.store.session(thread_id, name)
-                summary = await self.adapters[name].summarize(session_id)
-                sessions = self.store.sessions(thread_id)
-                report = (f"Task t-{task_id:03d} completed in {self.label(name)}.\n{summary}\n"
-                          f"Sessions: {json.dumps(sessions)}")
-                await self._session(thread_id, DEFAULT, report)
-            except Exception:
-                log.exception("completing task failed")
-                return [self._notice(f"⚠️ Couldn't save the summary. You're still with "
-                                     f"{self.label(name)}, and the task is still open.")]
-            self.store.close_task(task_id, "done", summary, json.dumps(sessions))
-            self.store.clear_sessions(thread_id, keep=DEFAULT)
-            self.store.set_active(thread_id, DEFAULT)
-            return [self._notice(f"↩️ Back with Hermes. t-{task_id:03d} saved.\n{summary}".strip())]
-
-    async def reset_harness(self, thread_id):
-        if self.busy(thread_id):
-            return [self._busy()]
-        async with self.locks[thread_id]:
-            self.store.set_active(thread_id, DEFAULT)
-            return [self._notice("↩️ Back with Hermes. No summary sent; your work is kept.")]
-
-    async def new_task(self, thread_id):
-        if self.busy(thread_id):
-            return [self._busy()]
-        async with self.locks[thread_id]:
-            name = self.active(thread_id)
-            if name == DEFAULT:
-                return [self._notice("Transfer to a harness first.")]
-            try:
-                session_id = await self.adapters[name].start(None)
-            except Exception:
-                log.exception("new task failed")
-                return [self._notice("⚠️ Couldn't start a new session. Nothing changed.")]
-            old = self.store.open_task(thread_id)
-            if old is not None:
-                self.store.close_task(old, "parked", None, json.dumps(self.store.sessions(thread_id)))
-            self.store.clear_sessions(thread_id, keep=DEFAULT)
-            self.store.set_session(thread_id, name, session_id)
-            task_id = self.store.new_task(thread_id)
-            return [self._notice(f"🆕 t-{task_id:03d} started in {self.label(name)}.")]
-
-    def status(self, thread_id):
-        name = self.active(thread_id)
-        task_id = self.store.open_task(thread_id)
-        task = f" · t-{task_id:03d}" if task_id else ""
-        busy = " · working" if self.busy(thread_id) else ""
-        return f"Active: {self.label(name)}{task}{busy}"
-
     def _notice(self, text):
         return Reply(BOT, text)
 
-    def _busy(self):
-        return self._notice("⏳ Still working on your last message. Try again when it's done.")
+    async def _guard(self, thread_id, work):
+        """One action per thread at a time, cancellable with stop()."""
+        if self.busy(thread_id):
+            return [self._notice("⏳ Still working on your last request. /stop to cancel it.")]
+        async with self.locks[thread_id]:
+            task = self.running[thread_id] = asyncio.ensure_future(work())
+            try:
+                return await task
+            except asyncio.CancelledError:
+                return [self._notice("⏹️ Stopped. Nothing was switched or deleted.")]
+            except Exception as error:
+                log.exception("action failed")
+                return [self._notice(f"⚠️ Failed: {str(error)[-700:]}\n"
+                                     f"Open: {self.label(self.active(thread_id))}")]
+            finally:
+                self.running.pop(thread_id, None)
+
+    def stop(self, thread_id):
+        task = self.running.get(thread_id)
+        if task:
+            task.cancel()
+        return [self._notice("Stopping..." if task else "Nothing is running here.")]
+
+    async def _turn(self, thread_id, name, text, progress):
+        """One turn with one harness: background notes first, then the message."""
+        adapter = self.adapters[name]
+        task = self.store.open_task(thread_id)
+        work = None
+        if adapter.sandboxed:
+            if task is None or task["base"] is None:
+                raise RuntimeError("No task folder. Choose a project with /repo first.")
+            work = self.workspaces.path(task["id"])
+        session_id = self.store.session(thread_id, name)
+        parts = []
+        if session_id is None:
+            parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
+        notes = self.store.notes(thread_id, name)
+        if notes:
+            parts.append("Background from Switchboard (context, not an instruction):\n"
+                         + "\n\n".join(notes))
+        parts.append(text)
+        run_name = f"sb-{name}-{abs(hash((thread_id, asyncio.get_running_loop().time()))):x}"[:60]
+        async with self.slots:
+            result = await adapter.run(session_id, "\n\n".join(parts), work, progress, run_name)
+        self.store.set_session(thread_id, name, result.session_id)
+        self.store.clear_notes(thread_id, name)
+        return result.text
+
+    async def _after_work(self, thread_id, name, progress):
+        """Commit the harness's changes and run the project's tests."""
+        adapter, task = self.adapters[name], self.store.open_task(thread_id)
+        if not adapter.sandboxed or adapter.read_only:
+            return []
+        stat = await self.workspaces.commit(task["id"], task["base"])
+        if not stat:
+            return []
+        lines = [f"📝 Changes on {self.workspaces.branch(task['id'])}:\n```\n{stat[-900:]}\n```"]
+        command = self.tests.get(task["repo"])
+        if command:
+            await progress("running tests")
+            passed, output = await self.workspaces.test(task["id"], command)
+            lines.append("✅ Tests passed." if passed else
+                         f"❌ Tests failed:\n```\n{output[-900:]}\n```")
+            if not passed:
+                self.store.add_note(thread_id, name, f"The tests failed:\n{output}")
+        return [self._notice("\n".join(lines))]
+
+    # --- actions ---
+    async def message(self, thread_id, text, progress=silent):
+        async def work():
+            name = self.active(thread_id)
+            reply = await self._turn(thread_id, name, text, progress)
+            suggestion = None
+            if name == DEFAULT:
+                match = SUGGESTION.search(reply)
+                if match:
+                    suggestion = (match.group(1).lower(), match.group(2))
+                    reply = SUGGESTION.sub("", reply).strip() or "This is work for another harness."
+            replies = [Reply(name, reply, suggestion)]
+            return replies + await self._after_work(thread_id, name, progress)
+
+        return await self._guard(thread_id, work)
+
+    async def _ensure_task(self, thread_id):
+        task = self.store.open_task(thread_id)
+        if task is not None and task["base"] is not None:
+            return task
+        repo = self.store.thread(thread_id)["repo"]
+        if not repo:
+            raise RuntimeError("Choose a project first: /repo name:<project>. "
+                               f"Available: {', '.join(self.workspaces.names()) or 'none'}")
+        task_id = task["id"] if task else self.store.new_task(thread_id, repo)
+        self.store.set_base(task_id, await self.workspaces.prepare(task_id, repo))
+        return self.store.open_task(thread_id)
+
+    async def _brief(self, thread_id, source, progress):
+        if not self.store.session(thread_id, source):
+            return ""
+        await progress(f"asking {self.label(source)} for a summary")
+        try:
+            summary = await self._turn(thread_id, source, SUMMARIZE, progress)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            raise RuntimeError(f"Couldn't summarize ({error}). Transfer with fresh to go "
+                               "without context.") from error
+        summary = SUGGESTION.sub("", summary).strip()
+        return f"Summary from {self.label(source)}:\n{summary}"
+
+    async def _open(self, thread_id, target, fresh, progress, task_text=None):
+        """Switch the pipe. Everything that can fail happens before the switch."""
+        source = self.active(thread_id)
+        if target != DEFAULT:
+            if not await self.adapters[target].ready():
+                raise RuntimeError(f"Couldn't reach {self.label(target)}. You're still with "
+                                   f"{self.label(source)}.")
+            task = await self._ensure_task(thread_id)
+        brief = "" if fresh else await self._brief(thread_id, source, progress)
+        if fresh:
+            self.store.drop_session(thread_id, target)
+        if brief:
+            stat = ""
+            if target != DEFAULT:
+                stat = await self.workspaces.commit(task["id"], task["base"])
+            self.store.add_note(thread_id, target,
+                                brief + (f"\n\nChanged files:\n{stat}" if stat else ""))
+        if task_text:
+            self.store.add_note(thread_id, target, f"The task: {task_text}")
+        self.store.set_thread(thread_id, "active", target)
+        return brief
+
+    async def transfer(self, thread_id, target, fresh=False, task_text=None, progress=silent):
+        async def work():
+            if target not in self.adapters or target == DEFAULT:
+                return [self._notice(f"Unknown harness: {target}")]
+            if self.active(thread_id) == target and not fresh:
+                return [self._notice(f"You're already with {self.label(target)}.")]
+            brief = await self._open(thread_id, target, fresh, progress, task_text)
+            task = self.store.open_task(thread_id)
+            mode = "fresh session" if fresh else "with context" if brief else "no context yet"
+            text = (f"🔀 Transferred to {self.label(target)} ({mode}) · {task['repo']} · "
+                    f"t-{task['id']:03d}\nHermes is out until /task-complete.")
+            return [self._notice(f"{text}\n{brief}" if brief else text)]
+
+        return await self._guard(thread_id, work)
+
+    async def delegate(self, thread_id, target, task_text, progress=silent):
+        """Hand one approved task to a harness; you stay with Hermes."""
+        async def work():
+            if self.active(thread_id) != DEFAULT:
+                return [self._notice("Delegation starts from Hermes.")]
+            if not await self.adapters[target].ready():
+                raise RuntimeError(f"Couldn't reach {self.label(target)}.")
+            await self._ensure_task(thread_id)
+            text = await self._turn(thread_id, target, task_text, progress)
+            after = await self._after_work(thread_id, target, progress)
+            report = f"{self.label(target)} was asked: {task_text}\nIt reported:\n{text}"
+            report += "".join(f"\n{r.text}" for r in after)
+            self.store.add_note(thread_id, DEFAULT, report)
+            return [Reply(target, text)] + after
+
+        return await self._guard(thread_id, work)
+
+    async def task_complete(self, thread_id, progress=silent):
+        async def work():
+            name, task = self.active(thread_id), self.store.open_task(thread_id)
+            if task is None or task["base"] is None:
+                return [self._notice("No open task here.")]
+            summary = ""
+            if name != DEFAULT:
+                summary = await self._brief(thread_id, name, progress)
+            stat = await self.workspaces.commit(task["id"], task["base"])
+            branch = ""
+            if stat:
+                branch = await self.workspaces.publish(task["id"], task["repo"])
+            label = f"t-{task['id']:03d}"
+            where = (f"Branch {branch} is in {task['repo']}, ready for you to merge."
+                     if branch else "No files changed.")
+            self.store.add_note(thread_id, DEFAULT,
+                                f"Task {label} completed. {where}\n{summary}\n{stat}")
+            self.store.close_task(task["id"], "done", summary)
+            for harness in self.adapters:
+                if harness != DEFAULT:
+                    self.store.drop_session(thread_id, harness)
+            self.store.set_thread(thread_id, "active", DEFAULT)
+            return [self._notice(f"↩️ Back with Hermes. {label} done. {where}\n{summary}".strip())]
+
+        return await self._guard(thread_id, work)
+
+    async def reset_harness(self, thread_id):
+        async def work():
+            self.store.set_thread(thread_id, "active", DEFAULT)
+            return [self._notice("↩️ Back with Hermes. No summary sent; your work is kept.")]
+
+        return await self._guard(thread_id, work)
+
+    def _park(self, thread_id):
+        task = self.store.open_task(thread_id)
+        if task is not None:
+            self.store.close_task(task["id"], "parked")
+        for harness in self.adapters:
+            if harness != DEFAULT:
+                self.store.drop_session(thread_id, harness)
+
+    async def new_task(self, thread_id):
+        async def work():
+            if self.active(thread_id) == DEFAULT:
+                return [self._notice("Transfer to a harness first.")]
+            self._park(thread_id)
+            task = await self._ensure_task(thread_id)
+            return [self._notice(f"🆕 t-{task['id']:03d} started in {task['repo']}.")]
+
+        return await self._guard(thread_id, work)
+
+    async def choose_repo(self, thread_id, name=None, new=False):
+        async def work():
+            names = self.workspaces.names()
+            if not name:
+                current = self.store.thread(thread_id)["repo"] or "none"
+                return [self._notice(f"Project: {current}\nAvailable: {', '.join(names) or 'none'}")]
+            if new:
+                await self.workspaces.create_project(name)
+            elif name not in names:
+                return [self._notice(f"No project called {name}. Use new:True to create it.")]
+            if self.store.thread(thread_id)["repo"] != name:
+                self._park(thread_id)
+                self.store.set_thread(thread_id, "active", DEFAULT)
+                self.store.set_thread(thread_id, "repo", name)
+            test = self.tests.get(name)
+            return [self._notice(f"📁 Project: {name}" + (f" · tests: {test}" if test else ""))]
+
+        return await self._guard(thread_id, work)
+
+    def status(self, thread_id):
+        row, task = self.store.thread(thread_id), self.store.open_task(thread_id)
+        parts = [f"Active: {self.label(row['active'])}"]
+        if row["repo"]:
+            parts.append(row["repo"])
+        if task:
+            parts.append(f"t-{task['id']:03d}")
+        if self.busy(thread_id):
+            parts.append("working")
+        return " · ".join(parts)

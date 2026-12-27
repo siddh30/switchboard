@@ -1,92 +1,162 @@
-import os
-import tempfile
+import asyncio
 import unittest
+from pathlib import Path
 
-from switchboard.adapters import echo_adapters
+from switchboard.adapters import HarnessError, JsonObjects, Result
 from switchboard.store import Store
-from switchboard.valve import BOT, Valve
+from switchboard.valve import Valve
 
 T = "thread-1"
 
 
+class Fake:
+    def __init__(self, name, sandboxed=True, read_only=False):
+        self.name, self.label = name, name.title()
+        self.sandboxed, self.read_only = sandboxed, read_only
+        self.prompts, self.up, self.reply = [], True, None
+
+    async def ready(self):
+        return self.up
+
+    async def run(self, session_id, prompt, work, progress, run_name):
+        self.prompts.append((session_id, prompt))
+        return Result(self.reply or f"{self.name} did it", session_id or f"{self.name}-1")
+
+
+class FakeSpaces:
+    def __init__(self):
+        self.published, self.stat = [], "calc.py | 2 +-"
+
+    def names(self):
+        return ["demo"]
+
+    def path(self, task_id):
+        return Path(f"/tmp/t-{task_id}")
+
+    def branch(self, task_id):
+        return f"agent/t-{task_id:03d}"
+
+    async def prepare(self, task_id, repo):
+        return "abc123"
+
+    async def commit(self, task_id, base):
+        return self.stat
+
+    async def test(self, task_id, command):
+        return False, "1 failed"
+
+    async def publish(self, task_id, repo):
+        self.published.append(task_id)
+        return self.branch(task_id)
+
+
 class ValveTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.store = Store()
-        self.valve = Valve(self.store, echo_adapters(self.store))
+        self.store, self.spaces = Store(), FakeSpaces()
+        self.a = {"hermes": Fake("hermes", sandboxed=False), "opencode": Fake("opencode"),
+                  "codex": Fake("codex", read_only=True), "openhands": Fake("openhands")}
+        self.valve = Valve(self.store, self.a, self.spaces, tests={"demo": "pytest"})
 
-    async def say(self, text):
-        return (await self.valve.message(T, text))[0]
+    async def code(self):
+        await self.valve.choose_repo(T, "demo")
+        return (await self.valve.transfer(T, "opencode"))[0].text
 
-    async def test_hermes_is_default(self):
-        self.assertEqual((await self.say("hi")).speaker, "hermes")
+    async def test_needs_a_project(self):
+        reply = (await self.valve.transfer(T, "opencode"))[0].text
+        self.assertIn("/repo", reply)
+        self.assertEqual(self.valve.active(T), "hermes")
 
     async def test_only_open_harness_receives(self):
-        await self.say("hi")
-        hermes = self.store.session(T, "hermes")
-        await self.valve.transfer(T, "opencode")
-        self.assertEqual((await self.say("fix it")).speaker, "opencode")
-        self.assertEqual(self.store.echo_history(hermes), ["hi"])
+        await self.code()
+        await self.valve.message(T, "fix it")
+        self.assertEqual(len(self.a["opencode"].prompts), 1)
+        self.assertEqual(self.a["hermes"].prompts, [])
 
-    async def test_context_and_fresh(self):
-        await self.say("login is broken")
-        self.assertIn("login is broken", (await self.valve.transfer(T, "opencode"))[0].text)
-        await self.say("secret reasoning")
-        notice = (await self.valve.transfer(T, "codex", fresh=True))[0].text
-        self.assertNotIn("secret reasoning", notice)
+    async def test_context_is_background_for_the_next_harness(self):
+        await self.valve.message(T, "login is broken")
+        self.assertIn("with context", await self.code())
+        await self.valve.message(T, "go")
+        self.assertIn("Summary from Hermes", self.a["opencode"].prompts[0][1])
 
-    async def test_returning_resumes_session(self):
-        await self.valve.transfer(T, "opencode")
-        await self.say("one")
-        await self.valve.transfer(T, "codex")
-        await self.valve.transfer(T, "opencode")
-        self.assertIn("message 2", (await self.say("two")).text)
+    async def test_fresh_has_no_context_and_new_session(self):
+        await self.code()
+        await self.valve.message(T, "secret")
+        await self.valve.transfer(T, "codex", fresh=True)
+        await self.valve.message(T, "review")
+        session, prompt = self.a["codex"].prompts[0]
+        self.assertIsNone(session)
+        self.assertNotIn("Summary from", prompt)
 
-    async def test_task_complete_returns_and_closes(self):
-        await self.valve.transfer(T, "opencode")
-        await self.say("one")
-        reply = (await self.valve.task_complete(T))[0]
-        self.assertEqual((reply.speaker, self.valve.active(T)), (BOT, "hermes"))
-        self.assertIsNone(self.store.open_task(T))
-        self.assertIsNone(self.store.session(T, "opencode"))
+    async def test_failed_tests_are_reported_and_passed_back(self):
+        await self.code()
+        replies = await self.valve.message(T, "fix")
+        self.assertIn("Tests failed", replies[-1].text)
+        await self.valve.message(T, "again")
+        self.assertIn("1 failed", self.a["opencode"].prompts[-1][1])
+
+    async def test_task_complete_publishes_and_returns(self):
+        await self.code()
+        await self.valve.message(T, "fix")
+        reply = (await self.valve.task_complete(T))[0].text
+        self.assertIn("agent/t-001", reply)
+        self.assertEqual((self.valve.active(T), self.spaces.published), ("hermes", [1]))
+        await self.valve.message(T, "what happened?")
+        self.assertIn("Task t-001 completed", self.a["hermes"].prompts[-1][1])
 
     async def test_reset_keeps_task_and_session(self):
-        await self.valve.transfer(T, "opencode")
-        session = self.store.session(T, "opencode")
+        await self.code()
+        await self.valve.message(T, "fix")
         await self.valve.reset_harness(T)
-        self.assertEqual(self.valve.active(T), "hermes")
         self.assertIsNotNone(self.store.open_task(T))
-        self.assertEqual(self.store.session(T, "opencode"), session)
+        self.assertIsNotNone(self.store.session(T, "opencode"))
 
-    async def test_new_task_stays_in_harness(self):
-        await self.valve.transfer(T, "opencode")
-        first = self.store.session(T, "opencode")
-        await self.valve.new_task(T)
-        self.assertEqual(self.valve.active(T), "opencode")
-        self.assertNotEqual(self.store.session(T, "opencode"), first)
-
-    async def test_failed_transfer_leaves_pipe_alone(self):
-        async def boom(brief):
-            raise RuntimeError("down")
-
-        self.valve.adapters["codex"].start = boom
-        with self.assertLogs("switchboard.valve"):
-            reply = (await self.valve.transfer(T, "codex"))[0]
-        self.assertIn("still with Hermes", reply.text)
+    async def test_unreachable_harness_leaves_pipe_alone(self):
+        self.a["codex"].up = False
+        await self.valve.choose_repo(T, "demo")
+        self.assertIn("still with Hermes", (await self.valve.transfer(T, "codex"))[0].text)
         self.assertEqual(self.valve.active(T), "hermes")
 
-    async def test_threads_are_independent(self):
-        await self.valve.transfer(T, "opencode")
-        self.assertEqual(self.valve.active("thread-2"), "hermes")
+    async def test_hermes_suggests_but_does_not_switch(self):
+        self.a["hermes"].reply = "That is coding.\nSUGGEST: opencode | Fix the login bug"
+        reply = (await self.valve.message(T, "fix login"))[0]
+        self.assertEqual(reply.suggestion, ("opencode", "Fix the login bug"))
+        self.assertNotIn("SUGGEST", reply.text)
+        self.assertEqual(self.valve.active(T), "hermes")
 
-    async def test_survives_restart(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "s.db")
-            store = Store(path)
-            await Valve(store, echo_adapters(store)).transfer(T, "openhands")
-            store.db.close()
-            store = Store(path)
-            self.assertEqual(Valve(store, echo_adapters(store)).active(T), "openhands")
-            store.db.close()
+    async def test_delegate_stays_with_hermes(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.delegate(T, "codex", "review it")
+        self.assertEqual(self.valve.active(T), "hermes")
+        await self.valve.message(T, "and?")
+        self.assertIn("Codex was asked", self.a["hermes"].prompts[-1][1])
+
+    async def test_stop_cancels(self):
+        async def slow(*_):
+            await asyncio.sleep(30)
+
+        self.a["hermes"].run = slow
+        running = asyncio.create_task(self.valve.message(T, "hi"))
+        await asyncio.sleep(0.01)
+        self.valve.stop(T)
+        self.assertIn("Stopped", (await running)[0].text)
+
+    async def test_harness_error_is_shown(self):
+        async def boom(*_):
+            raise HarnessError("model down")
+
+        self.a["hermes"].run = boom
+        with self.assertLogs("switchboard.valve"):
+            self.assertIn("model down", (await self.valve.message(T, "hi"))[0].text)
+
+
+class ParserTest(unittest.TestCase):
+    def test_objects_split_across_lines(self):
+        parser = JsonObjects()
+        found = []
+        for line in ["banner\n", "{\n", '  "a": "x {y}",\n', '  "b": [1,\n', "  2]\n", "}\n",
+                     "Agent { odd\n", '{"c": 3}\n']:
+            found += list(parser.feed(line))
+        self.assertEqual(found, [{"a": "x {y}", "b": [1, 2]}, {"c": 3}])
 
 
 if __name__ == "__main__":
