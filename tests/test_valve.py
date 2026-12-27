@@ -24,6 +24,8 @@ class Fake:
 
 
 class FakeSpaces:
+    root = "/projects"
+
     def __init__(self):
         self.published, self.stat = [], "calc.py | 2 +-"
 

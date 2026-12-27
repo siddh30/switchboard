@@ -138,8 +138,13 @@ class Valve:
                          + "\n\n".join(notes))
         if name == DEFAULT and text != SUMMARIZE:
             projects = ", ".join(self.workspaces.names()) or "none"
+            if getattr(adapter, "full_access", False):
+                parts.append(
+                    "You have a terminal and file tools on the Spark, and can SSH to the Macs. "
+                    "Use them to find things, check status and run commands the user asks for. "
+                    "Writing, changing or reviewing code still belongs to the other harnesses.")
             parts.append(
-                f"Projects on the Spark: {projects}. The coding harnesses can open them "
+                f"Projects on the Spark: {projects}, in {self.workspaces.root}. The coding harnesses can open them "
                 "themselves. For coding work, never ask for a path, file contents or errors, "
                 "and do not search for their files: just end with the SUGGEST line.")
         parts.append(f"The user's message:\n{text}" if parts and text != SUMMARIZE else text)

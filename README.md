@@ -118,16 +118,19 @@ it out of Git and free of secrets.
 
     uv run python -m unittest
 
-## Optional: SSH for the coding agents
+## Optional: full access
 
-Off by default. With `SWITCHBOARD_SSH=1`, OpenCode and OpenHands can SSH to the
-hosts listed in `$SWITCHBOARD_DATA/ssh/config`, using a key kept there just for
-them.
+Off by default. With `SWITCHBOARD_SSH=1`:
 
-**This removes the sandbox for those two.** They approve their own commands, so
-on any host that accepts the key they can change or permanently delete whatever
-that account can. Codex and Hermes never get it. To revoke, delete the key's
-line from each host's `authorized_keys`.
+- OpenCode, Codex and OpenHands can SSH to the hosts in
+  `$SWITCHBOARD_DATA/ssh/config`, using a key kept there just for them.
+- Hermes gets terminal and file tools on the host, with your own account.
+
+**This removes the protections above.** The containers stop being a boundary,
+the reviewer is no longer strictly read-only, and Hermes is kept from doing
+other harnesses' work by instructions only. Agents can change or permanently
+delete whatever those accounts can. To revoke, set it to `0`, and delete the
+key's line from each host's `authorized_keys`.
 
 ## Status and limits
 

@@ -72,13 +72,16 @@ class Hermes:
     def __init__(self, data):
         self.cwd = Path(data) / "hermes-cwd"
         self.cwd.mkdir(parents=True, exist_ok=True)
+        # With access switched on, Hermes can look around and run commands on the host.
+        self.full_access = os.getenv("SWITCHBOARD_SSH") == "1"
+        self.toolsets = HERMES_TOOLSETS + (",terminal,file" if self.full_access else "")
 
     async def ready(self):
         return shutil.which("hermes") is not None and await asyncio.to_thread(model_up)
 
     async def run(self, session_id, prompt, work, progress, run_name):
         args = ["hermes", "chat", "--query-file", "-", "--format", "stream-json",
-                "--in", str(self.cwd), "-t", HERMES_TOOLSETS]
+                "--in", str(self.cwd), "-t", self.toolsets]
         if session_id:
             args += ["--resume", session_id]
         final = {}
@@ -181,7 +184,7 @@ class OpenCode(Sandboxed):
 class Codex(Sandboxed):
     """Reviewer. The task folder is mounted read-only, so it cannot edit."""
 
-    name, label, read_only = "codex", "Codex", True
+    name, label, read_only, may_use_ssh = "codex", "Codex", True, True
 
     def configure(self):
         (self.state / "config.toml").write_text(

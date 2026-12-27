@@ -26,6 +26,10 @@ class Workspaces:
         self.projects = Path(projects).expanduser()
         self.tasks = Path(data).expanduser() / "tasks"
 
+    @property
+    def root(self):
+        return str(self.projects)
+
     def names(self):
         if not self.projects.is_dir():
             return []
