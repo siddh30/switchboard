@@ -28,7 +28,7 @@ class FakeSpaces:
         self.published, self.stat = [], "calc.py | 2 +-"
 
     def names(self):
-        return ["demo"]
+        return ["demo", "scratch"]
 
     def path(self, task_id):
         return Path(f"/tmp/t-{task_id}")
@@ -61,10 +61,23 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.choose_repo(T, "demo")
         return (await self.valve.transfer(T, "opencode"))[0].text
 
-    async def test_needs_a_project(self):
+    async def test_asks_and_carries_on_from_a_plain_answer(self):
         reply = (await self.valve.transfer(T, "opencode"))[0].text
-        self.assertIn("/repo", reply)
+        self.assertIn("Which project", reply)
         self.assertEqual(self.valve.active(T), "hermes")
+        await self.valve.message(T, "the demo one please")
+        self.assertEqual(self.valve.active(T), "opencode")
+
+    async def test_an_unrelated_answer_goes_to_hermes(self):
+        await self.valve.transfer(T, "opencode")
+        self.assertEqual((await self.valve.message(T, "never mind"))[0].speaker, "hermes")
+        await self.valve.message(T, "demo")
+        self.assertEqual(self.valve.active(T), "hermes")
+
+    async def test_project_comes_from_the_request(self):
+        await self.valve.transfer(T, "opencode", task_text="Fix tests in my demo repo")
+        self.assertEqual(self.store.thread(T)["repo"], "demo")
+        self.assertEqual(self.valve.active(T), "opencode")
 
     async def test_only_open_harness_receives(self):
         await self.code()

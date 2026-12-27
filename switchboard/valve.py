@@ -50,6 +50,18 @@ async def silent(_):
     pass
 
 
+class NeedProject(RuntimeError):
+    pass
+
+
+def named_project(text, names):
+    """The one project mentioned in the text, or None."""
+    text = re.sub(r"\bfrom scratch\b", "", text or "", flags=re.IGNORECASE)
+    found = [n for n in names
+             if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text, re.IGNORECASE)]
+    return found[0] if len(found) == 1 else None
+
+
 class Valve:
     def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None):
         self.store, self.adapters, self.workspaces = store, adapters, workspaces
@@ -58,6 +70,7 @@ class Valve:
         self.locks = defaultdict(asyncio.Lock)
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
+        self.pending = {}  # thread_id -> action waiting to hear which project
 
     # --- small helpers ---
     def active(self, thread_id):
@@ -72,7 +85,7 @@ class Valve:
     def _notice(self, text):
         return Reply(BOT, text)
 
-    async def _guard(self, thread_id, work):
+    async def _guard(self, thread_id, work, retry=None):
         """One action per thread at a time, cancellable with stop()."""
         if self.busy(thread_id):
             return [self._notice("⏳ Still working on your last request. /stop to cancel it.")]
@@ -80,6 +93,12 @@ class Valve:
             task = self.running[thread_id] = asyncio.ensure_future(work())
             try:
                 return await task
+            except NeedProject:
+                self.pending[thread_id] = retry
+                names = self.workspaces.names()
+                if not names:
+                    return [self._notice("You have no projects yet. /repo new:True creates one.")]
+                return [self._notice(f"Sure. Which project do you mean: {', '.join(names)}?")]
             except asyncio.CancelledError:
                 return [self._notice("⏹️ Stopped. Nothing was switched or deleted.")]
             except Exception as error:
@@ -144,6 +163,13 @@ class Valve:
 
     # --- actions ---
     async def message(self, thread_id, text, progress=silent):
+        retry = self.pending.pop(thread_id, None)
+        if retry and self.active(thread_id) == DEFAULT:
+            project = named_project(text, self.workspaces.names())
+            if project:
+                self._use(thread_id, project)
+                return await retry(progress)
+
         async def work():
             name = self.active(thread_id)
             reply = await self._turn(thread_id, name, text, progress)
@@ -153,19 +179,29 @@ class Valve:
                 if match:
                     suggestion = (match.group(1).lower(), match.group(2))
                     reply = SUGGESTION.sub("", reply).strip() or "This is work for another harness."
+            if suggestion and reply == "This is work for another harness.":
+                reply = f"That's a job for {self.label(suggestion[0])}."
             replies = [Reply(name, reply, suggestion)]
             return replies + await self._after_work(thread_id, name, progress)
 
         return await self._guard(thread_id, work)
 
-    async def _ensure_task(self, thread_id):
+    def _use(self, thread_id, repo):
+        if repo != self.store.thread(thread_id)["repo"]:
+            self._park(thread_id)
+            self.store.set_thread(thread_id, "repo", repo)
+
+    async def _ensure_task(self, thread_id, text=None):
+        """The thread's task folder. A project named in the request wins."""
+        names = self.workspaces.names()
+        repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
+                or (names[0] if len(names) == 1 else None))
+        if not repo:
+            raise NeedProject()
+        self._use(thread_id, repo)
         task = self.store.open_task(thread_id)
         if task is not None and task["base"] is not None:
             return task
-        repo = self.store.thread(thread_id)["repo"]
-        if not repo:
-            raise RuntimeError("Choose a project first: /repo name:<project>. "
-                               f"Available: {', '.join(self.workspaces.names()) or 'none'}")
         task_id = task["id"] if task else self.store.new_task(thread_id, repo)
         self.store.set_base(task_id, await self.workspaces.prepare(task_id, repo))
         return self.store.open_task(thread_id)
@@ -194,7 +230,7 @@ class Valve:
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}. You're still with "
                                    f"{self.label(source)}.")
-            task = await self._ensure_task(thread_id)
+            task = await self._ensure_task(thread_id, task_text)
         brief = "" if fresh else await self._brief(thread_id, source, progress)
         if fresh:
             self.store.drop_session(thread_id, target)
@@ -222,7 +258,8 @@ class Valve:
                     f"t-{task['id']:03d}\nHermes is out until /task-complete.")
             return [self._notice(f"{text}\n{brief}" if brief else text)]
 
-        return await self._guard(thread_id, work)
+        return await self._guard(
+            thread_id, work, lambda p: self.transfer(thread_id, target, fresh, task_text, p))
 
     async def delegate(self, thread_id, target, task_text, progress=silent):
         """Hand one approved task to a harness; you stay with Hermes."""
@@ -231,7 +268,7 @@ class Valve:
                 return [self._notice("Delegation starts from Hermes.")]
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}.")
-            await self._ensure_task(thread_id)
+            await self._ensure_task(thread_id, task_text)
             text = await self._turn(thread_id, target, task_text, progress)
             after = await self._after_work(thread_id, target, progress)
             report = f"{self.label(target)} was asked: {task_text}\nIt reported:\n{text}"
@@ -239,7 +276,8 @@ class Valve:
             self.store.add_note(thread_id, DEFAULT, report)
             return [Reply(target, text)] + after
 
-        return await self._guard(thread_id, work)
+        return await self._guard(
+            thread_id, work, lambda p: self.delegate(thread_id, target, task_text, p))
 
     async def task_complete(self, thread_id, progress=silent):
         async def work():
