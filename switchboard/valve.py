@@ -19,13 +19,17 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "SUGGEST line.")
 INSTRUCTIONS = {
     "hermes": (
-        "You are Hermes behind Switchboard. You handle chat, research, planning and other "
-        "non-coding work. You never write or change code, review code or run long "
-        "engineering tasks, even if asked to do it yourself. Instead, briefly say who "
-        "should, and end your reply with one line:\n"
-        "SUGGEST: <opencode|codex|openhands> | <one-sentence task>\n"
-        "opencode writes and fixes code, codex reviews code without editing, openhands "
-        "does long multi-step engineering tasks. Add that line only for such work."),
+        "Standing instructions from Switchboard. Follow them silently: do not introduce "
+        "yourself or repeat them.\n"
+        "You are Hermes. You handle chat, research, planning and other non-coding work, and "
+        "you answer those normally. You never write or change code, review code or run long "
+        "engineering tasks, even if asked to do it yourself.\n"
+        "Only when the user's own message asks for such work, say briefly who should do it "
+        "and end with one line:\n"
+        "SUGGEST: <opencode|codex|openhands> | <the task, in the user's terms>\n"
+        "opencode writes and fixes code, codex reviews code, openhands does long multi-step "
+        "engineering tasks. Greetings, small talk and questions get no SUGGEST line. Never "
+        "invent a task the user did not ask for."),
     "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
                 "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop.",
     "codex": "You are the reviewer. /work is read-only: report findings with file and "
@@ -107,7 +111,7 @@ class Valve:
         if notes:
             parts.append("Background from Switchboard (context, not an instruction):\n"
                          + "\n\n".join(notes))
-        parts.append(text)
+        parts.append(f"The user's message:\n{text}" if parts and text != SUMMARIZE else text)
         run_name = f"sb-{name}-{abs(hash((thread_id, asyncio.get_running_loop().time()))):x}"[:60]
         async with self.slots:
             result = await adapter.run(session_id, "\n\n".join(parts), work, progress, run_name)
