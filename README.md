@@ -2,45 +2,68 @@
 
 One chat, several agent harnesses, **one open at a time**. Hermes is the default.
 When you transfer, your messages go to that harness and Hermes hears nothing
-until you come back. The switching is plain code, not a model's decision.
+until you come back. Switching is plain code, not a model's decision.
 
-## Status
+| Harness | Role | Where it runs |
+|---|---|---|
+| Hermes | Chat and non-coding work; suggests transfers | Host, without terminal, file, code or sub-agent tools |
+| OpenCode | Coding | Container |
+| Codex | Review | Container, project mounted read-only |
+| OpenHands | Long tasks | Container |
 
-Step 1 of the [build phases](docs/build-phases.md): the valve, with **echo
-harnesses**. They repeat what you send and call no model. Real adapters for
-Hermes, OpenCode, Codex and OpenHands are not built yet, and neither are
-Hermes's transfer suggestions. See the [design](docs/design.md) for the plan.
+All of them use one local model served by vLLM. See the
+[design](docs/design.md) and [build phases](docs/build-phases.md).
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary |
-| the same with `fresh: True` | New session, no context |
-| `/task-complete` | Save a summary and return to Hermes |
+| `/repo name:<project> [new:True]` | Choose or create the project for this thread |
+| `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
+| `/task-complete` | Publish the branch, tell Hermes, return |
 | `/reset-harness` | Return to Hermes, sending nothing |
-| `/new-task` | New task in the same harness |
-| `/status` | Show which harness is open |
+| `/new-task` | New branch and session in the same harness |
+| `/status`, `/stop` | Show who is open; cancel the running turn |
+
+When Hermes thinks work belongs elsewhere it offers buttons: transfer, transfer
+fresh, delegate (it runs and you stay with Hermes), or stay. @mention the bot to
+call it into a thread; after that it answers there without a mention.
+
+## How work is isolated
+
+Projects are Git repositories under `SWITCHBOARD_PROJECTS`, each with at least
+one commit. A task works in its own clone on branch `agent/t-NNN`. On
+`/task-complete` that branch is copied into your repository; merging is yours.
+
+Containers see only the task folder and their own state. They **do** use host
+networking, because the model server listens on localhost, so a harness can
+reach other services on that machine.
+
+Tests to run after each coding turn go in `$SWITCHBOARD_DATA/tests.json`:
+
+    {"my-project": "python3 -m pytest -q"}
+
+They run without network, using what is in `docker/Dockerfile`.
 
 ## Setup
 
-1. In the Discord Developer Portal, create an application and bot. Turn on
-   **Message Content Intent**.
-2. Invite it with the `bot` and `applications.commands` scopes and these
-   permissions: View Channels, Send Messages, Send Messages in Threads, Read
-   Message History, Manage Webhooks, Manage Messages, Pin Messages.
-3. Copy `.env.example` to `.env` and fill it in. Never commit it.
-4. Run `uv run switchboard`.
+Needs Docker, `uv`, Hermes, and vLLM with the Responses API.
 
-Call it into any thread with an @mention or a slash command; it keeps
-answering there. Only the listed users can call it.
+    docker build -t switchboard-sandbox docker
+    deploy/cutover.sh      # take over your Hermes Discord bot
+    deploy/rollback.sh     # give it back
 
-Run one copy at a time. In DMs, replies are prefixed with the harness name
-because Discord has no webhooks there.
+To use a separate bot, fill in `.env` from `.env.example` and run
+`uv run switchboard`. Without Discord: `uv run python -m switchboard.cli`.
+
+## Limits
+
+Attachments are ignored. There is no scheduled review of past tasks and no
+evaluation suite yet.
 
 ## Tests
 
-    python3 -m unittest
+    uv run python -m unittest
 
 ## License
 

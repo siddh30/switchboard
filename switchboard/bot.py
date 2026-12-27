@@ -96,12 +96,11 @@ class Offer(discord.ui.View):
 
 
 class Switchboard(discord.Client):
-    def __init__(self, valve, users, channels, guild_id=None):
+    def __init__(self, valve, users, channels):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=NO_PINGS)
         self.valve, self.allowed_users, self.allowed_channels = valve, users, channels
-        self.guild = discord.Object(id=guild_id) if guild_id else None
         self.tree = app_commands.CommandTree(self)
         self._register()
 
@@ -113,12 +112,8 @@ class Switchboard(discord.Client):
         return channel.id in self.allowed_channels or parent in self.allowed_channels
 
     async def setup_hook(self):
-        if self.guild:
-            # Server commands appear at once. Drop older global ones so none show twice.
-            self.tree.copy_global_to(guild=self.guild)
-            self.tree.clear_commands(guild=None)
-            await self.tree.sync()
-        await self.tree.sync(guild=self.guild)
+        # Global commands, so they also work in DMs. This replaces the app's earlier set.
+        await self.tree.sync()
 
     async def on_ready(self):
         log.info("connected as %s", self.user)
@@ -273,9 +268,8 @@ def main():
     users = ids(os.getenv("ALLOWED_USER_IDS", ""))
     if not token or not users:
         raise SystemExit("Set DISCORD_TOKEN and ALLOWED_USER_IDS in .env")
-    guild = os.getenv("DISCORD_GUILD_ID", "").strip()
-    Switchboard(valve, users, ids(os.getenv("ALLOWED_CHANNEL_IDS", "")),
-                int(guild) if guild else None).run(token, log_handler=None)
+    Switchboard(valve, users, ids(os.getenv("ALLOWED_CHANNEL_IDS", ""))).run(
+        token, log_handler=None)
 
 
 if __name__ == "__main__":
