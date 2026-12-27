@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     summary TEXT,
     sessions TEXT
 );
+CREATE TABLE IF NOT EXISTS joined (thread_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS echo_log (session_id TEXT, text TEXT);
 """
 
@@ -41,6 +42,12 @@ class Store:
             "ON CONFLICT(thread_id) DO UPDATE SET active=excluded.active",
             (thread_id, harness),
         )
+
+    def join(self, thread_id):
+        self.db.execute("INSERT OR IGNORE INTO joined VALUES (?)", (thread_id,))
+
+    def joined(self, thread_id):
+        return self._one("SELECT 1 FROM joined WHERE thread_id=?", thread_id) is not None
 
     def status_message(self, thread_id):
         return self._one("SELECT status_message_id FROM threads WHERE thread_id=?", thread_id)

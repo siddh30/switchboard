@@ -29,10 +29,9 @@ class Switchboard(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self._register()
 
-    def allowed(self, user, channel):
-        if user.id not in self.allowed_users:
-            return False
-        if isinstance(channel, discord.DMChannel):
+    def listening(self, channel):
+        """Answer unprompted only in DMs, listed channels, and where you've called it."""
+        if isinstance(channel, discord.DMChannel) or self.valve.store.joined(str(channel.id)):
             return True
         parent = getattr(channel, "parent_id", None)
         return channel.id in self.allowed_channels or parent in self.allowed_channels
@@ -87,19 +86,31 @@ class Switchboard(discord.Client):
     async def on_message(self, message):
         if message.author.bot or message.webhook_id or not message.content:
             return
-        if not self.allowed(message.author, message.channel):
+        if message.author.id not in self.allowed_users:
+            return
+        called = self.user in message.mentions
+        if not called and not self.listening(message.channel):
+            return
+        self.valve.store.join(str(message.channel.id))
+        text = message.content
+        for mention in (f"<@{self.user.id}>", f"<@!{self.user.id}>"):
+            text = text.replace(mention, "")
+        text = text.strip()
+        if not text:
+            await self.post(message.channel, Reply(BOT, self.valve.status(str(message.channel.id))))
             return
         async with message.channel.typing():
-            replies = await self.valve.message(str(message.channel.id), message.content)
+            replies = await self.valve.message(str(message.channel.id), text)
         for reply in replies:
             await self.post(message.channel, reply)
 
     async def run_command(self, interaction, action, switches=True):
-        if not self.allowed(interaction.user, interaction.channel):
+        if interaction.user.id not in self.allowed_users:
             await interaction.response.send_message("Not allowed.", ephemeral=True)
             return
         await interaction.response.defer(thinking=True)
         key = str(interaction.channel.id)
+        self.valve.store.join(key)
         replies = await action(key)
         await interaction.followup.send("\n".join(r.text for r in replies)[:1900])
         if switches:

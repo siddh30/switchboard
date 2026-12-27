@@ -32,6 +32,9 @@ Hermes's transfer suggestions. See the [design](docs/design.md) for the plan.
 3. Copy `.env.example` to `.env` and fill it in. Never commit it.
 4. Run `uv run switchboard`.
 
+Call it into any thread with an @mention or a slash command; it keeps
+answering there. Only the listed users can call it.
+
 Run one copy at a time. In DMs, replies are prefixed with the harness name
 because Discord has no webhooks there.
 
