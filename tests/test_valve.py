@@ -110,6 +110,15 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.open_task(T))
         self.assertIsNotNone(self.store.session(T, "opencode"))
 
+    async def test_reset_session_forgets_only_the_open_harness(self):
+        await self.valve.message(T, "hi")
+        await self.code()
+        await self.valve.message(T, "fix")
+        await self.valve.reset_session(T)
+        self.assertIsNone(self.store.session(T, "opencode"))
+        self.assertIsNotNone(self.store.session(T, "hermes"))
+        self.assertEqual(self.valve.active(T), "opencode")
+
     async def test_unreachable_harness_leaves_pipe_alone(self):
         self.a["codex"].up = False
         await self.valve.choose_repo(T, "demo")

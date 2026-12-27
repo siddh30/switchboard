@@ -229,6 +229,10 @@ class Switchboard(discord.Client):
         async def reset_harness(interaction: discord.Interaction):
             await self.command(interaction, "Resetting", lambda key, p: valve.reset_harness(key))
 
+        async def reset_session(interaction: discord.Interaction):
+            await self.command(interaction, "Resetting session",
+                               lambda key, p: valve.reset_session(key))
+
         async def new_task(interaction: discord.Interaction):
             await self.command(interaction, "New task", lambda key, p: valve.new_task(key))
 
@@ -247,6 +251,7 @@ class Switchboard(discord.Client):
 
         self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
         self._add("reset-harness", "Return to Hermes without a summary", reset_harness)
+        self._add("reset-session", "Forget the open harness's conversation", reset_session)
         self._add("new-task", "Start a new task in this harness", new_task)
         self._add("repo", "Choose or create the project for this thread", repo)
         self._add("status", "Show which harness is open", status)

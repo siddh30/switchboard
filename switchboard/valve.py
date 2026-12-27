@@ -278,6 +278,16 @@ class Valve:
             if harness != DEFAULT:
                 self.store.drop_session(thread_id, harness)
 
+    async def reset_session(self, thread_id):
+        """Forget the open harness's conversation. Task files and branches stay."""
+        async def work():
+            name = self.active(thread_id)
+            self.store.drop_session(thread_id, name)
+            return [self._notice(f"🧹 {self.label(name)} starts a new session with your next "
+                                 "message. Files and branches are unchanged.")]
+
+        return await self._guard(thread_id, work)
+
     async def new_task(self, thread_id):
         async def work():
             if self.active(thread_id) == DEFAULT:

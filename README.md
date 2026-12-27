@@ -22,6 +22,7 @@ All of them use one local model served by vLLM. See the
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/reset-harness` | Return to Hermes, sending nothing |
+| `/reset-session` | Forget the open harness's conversation; files stay |
 | `/new-task` | New branch and session in the same harness |
 | `/status`, `/stop` | Show who is open; cancel the running turn |
 
