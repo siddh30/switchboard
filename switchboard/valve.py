@@ -51,9 +51,10 @@ async def silent(_):
 
 
 class Valve:
-    def __init__(self, store, adapters, workspaces, tests=None, limit=2):
+    def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None):
         self.store, self.adapters, self.workspaces = store, adapters, workspaces
         self.tests = tests or {}  # repo name -> test command
+        self.environment = environment  # path to a note about your setup
         self.locks = defaultdict(asyncio.Lock)
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
@@ -107,6 +108,9 @@ class Valve:
         parts = []
         if session_id is None:
             parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
+            if self.environment and self.environment.is_file():
+                parts.append("About the user's environment:\n"
+                             + self.environment.read_text().strip())
         notes = self.store.notes(thread_id, name)
         if notes:
             parts.append("Background from Switchboard (context, not an instruction):\n"

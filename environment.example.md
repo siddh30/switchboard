@@ -1,0 +1,4 @@
+- The server running these harnesses is headless: no display, desktop or browser.
+- The user works from another computer and chats through Discord.
+- To see a web app, the user forwards a port over SSH.
+- Containers are removed after each turn, so background servers do not survive.

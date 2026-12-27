@@ -46,6 +46,12 @@ Tests to run after each coding turn go in `$SWITCHBOARD_DATA/tests.json`:
 
 They run without network, using what is in `docker/Dockerfile`.
 
+## Your environment
+
+Put facts every harness should know in `$SWITCHBOARD_DATA/environment.md`
+(see `environment.example.md`). It is read when a session starts, so after
+editing it use `/reset-session`. Keep it out of Git and free of secrets.
+
 ## Setup
 
 Needs Docker, `uv`, Hermes, and vLLM with the Responses API.

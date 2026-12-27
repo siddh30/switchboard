@@ -20,4 +20,5 @@ def build_valve():
     tests = json.loads(tests_file.read_text()) if tests_file.exists() else {}
     return Valve(
         Store(str(data / "switchboard.db")), real_adapters(data),
-        Workspaces(os.getenv("SWITCHBOARD_PROJECTS", "~/projects/switchboard"), data), tests)
+        Workspaces(os.getenv("SWITCHBOARD_PROJECTS", "~/projects/switchboard"), data), tests,
+        environment=data / "environment.md")
