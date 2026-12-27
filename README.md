@@ -1,18 +1,68 @@
 # Switchboard
 
-One chat, several agent harnesses, **one open at a time**. Hermes is the default.
-When you transfer, your messages go to that harness and Hermes hears nothing
-until you come back. Switching is plain code, not a model's decision.
+**One chat, several coding agents, one local model. You choose who is listening.**
 
-| Harness | Role | Where it runs |
-|---|---|---|
-| Hermes | Chat and non-coding work; suggests transfers | Host, without terminal, file, code or sub-agent tools |
-| OpenCode | Coding | Container |
-| Codex | Review | Container, project mounted read-only |
-| OpenHands | Long tasks | Container |
+Switchboard is a Discord bot that hands a conversation between agent harnesses,
+like a call transfer. Ask for something, get transferred, work directly with
+that agent, then come back with a summary. All harnesses use one model served on
+your own machine by vLLM.
 
-All of them use one local model served by vLLM. See the
-[design](docs/design.md) and [build phases](docs/build-phases.md).
+```mermaid
+flowchart LR
+    U([You on Discord]) <--> V{Switchboard<br/>one harness open per thread}
+    V <--> H[Hermes<br/>chat and planning]
+    V <--> O[OpenCode<br/>code]
+    V <--> C[Codex<br/>review]
+    V <--> OH[OpenHands<br/>long tasks]
+    H & O & C & OH --> Q[(Local Qwen on vLLM)]
+```
+
+## A handoff
+
+```mermaid
+sequenceDiagram
+    actor U as You
+    participant S as Switchboard
+    participant H as Hermes
+    participant O as OpenCode
+
+    U->>S: Fix the failing test
+    S->>H: message
+    H-->>S: This is coding work
+    S-->>U: Transfer, delegate, or stay?
+    U->>S: Transfer
+    S->>H: summarize
+    H-->>S: summary
+    S-->>U: Transferred to OpenCode
+    loop until you end it
+        U->>S: message
+        S->>O: message, with the summary the first time
+        O-->>S: progress and reply
+        S-->>U: progress and reply
+    end
+    U->>S: /task-complete
+    S->>O: summarize
+    O-->>S: summary
+    S->>H: summary and branch name
+    S-->>U: Back with Hermes
+```
+
+## Design decisions
+
+- **Code controls the handoff, not a model.** A model can suggest a transfer.
+  Only you carry it out.
+- **The front desk cannot do the specialists' work.** Hermes runs without
+  terminal, file, code-execution or sub-agent tools. It can pass work on, with
+  your approval, but not do it.
+- **The reviewer cannot edit.** Codex gets the task folder mounted read-only.
+- **Agents never work in your checkout.** Each task has its own clone on its own
+  branch, inside a container. You merge.
+- **Tests decide, not the agent.** Switchboard runs the project's test command
+  after a coding turn and feeds failures back.
+- **A failed transfer changes nothing.** The switch happens only once the target
+  is reachable and the summary is ready.
+- **Small state.** One SQLite file, so the open harness and its sessions survive
+  a restart.
 
 ## Commands
 
@@ -30,32 +80,13 @@ When Hermes thinks work belongs elsewhere it offers buttons: transfer, transfer
 fresh, delegate (it runs and you stay with Hermes), or stay. @mention the bot to
 call it into a thread; after that it answers there without a mention.
 
-## How work is isolated
-
-Projects are Git repositories under `SWITCHBOARD_PROJECTS`, each with at least
-one commit. A task works in its own clone on branch `agent/t-NNN`. On
-`/task-complete` that branch is copied into your repository; merging is yours.
-
-Containers see only the task folder and their own state. They **do** use host
-networking, because the model server listens on localhost, so a harness can
-reach other services on that machine.
-
-Tests to run after each coding turn go in `$SWITCHBOARD_DATA/tests.json`:
-
-    {"my-project": "python3 -m pytest -q"}
-
-They run without network, using what is in `docker/Dockerfile`.
-
-## Your environment
-
-Put facts every harness should know in `$SWITCHBOARD_DATA/environment.md`
-(see `environment.example.md`). It is read when a session starts, so after
-editing it use `/reset-session`. Keep it out of Git and free of secrets.
-
 ## Setup
 
-Needs Docker, `uv`, Hermes, and vLLM with the Responses API.
+Built on an NVIDIA DGX Spark. You need Linux with Docker, `uv`, Hermes, and vLLM
+with the Responses API.
 
+    git clone https://github.com/siddh30/switchboard.git ~/projects/mini/switchboard
+    cd ~/projects/mini/switchboard
     docker build -t switchboard-sandbox docker
     deploy/cutover.sh      # take over your Hermes Discord bot
     deploy/rollback.sh     # give it back
@@ -63,14 +94,43 @@ Needs Docker, `uv`, Hermes, and vLLM with the Responses API.
 To use a separate bot, fill in `.env` from `.env.example` and run
 `uv run switchboard`. Without Discord: `uv run python -m switchboard.cli`.
 
-## Limits
+Projects are Git repositories under `SWITCHBOARD_PROJECTS`, each with at least
+one commit. Set the model with `SWITCHBOARD_MODEL` and `SWITCHBOARD_MODEL_URL`.
 
-Attachments are ignored. There is no scheduled review of past tasks and no
-evaluation suite yet.
+Test commands go in `$SWITCHBOARD_DATA/tests.json`, and run without network
+using what is in `docker/Dockerfile`:
 
-## Tests
+    {"my-project": "python3 -m pytest -q"}
+
+Facts every harness should know go in `$SWITCHBOARD_DATA/environment.md` (see
+[the example](environment.example.md)). It is read when a session starts. Keep
+it out of Git and free of secrets.
+
+## Layout
+
+| File | Job |
+|---|---|
+| `switchboard/valve.py` | Routing, transfers, tasks. No Discord code |
+| `switchboard/adapters.py` | One adapter per harness |
+| `switchboard/sandbox.py`, `workspace.py` | Containers and task branches |
+| `switchboard/bot.py`, `cli.py` | Discord and terminal front ends |
+| `switchboard/store.py` | SQLite state |
 
     uv run python -m unittest
+
+## Status and limits
+
+The four harnesses have been run end to end from the terminal on a DGX Spark.
+The Discord front end is newer and less exercised.
+
+- No evaluation suite yet, so the roles above are choices, not measured results.
+- Containers use host networking, because the model server listens on
+  localhost. A harness can reach other services on that machine.
+- Attachments are ignored.
+- The scheduled review of past tasks in the [design](docs/design.md) is not
+  built. See also the [build phases](docs/build-phases.md).
+
+Built with Claude Code.
 
 ## License
 
