@@ -145,6 +145,13 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SUGGEST", reply.text)
         self.assertEqual(self.valve.active(T), "hermes")
 
+    async def test_offers_a_transfer_even_if_the_model_misses_it(self):
+        self.a["hermes"].reply = "What is the path to your repo?"
+        reply = (await self.valve.message(T, "Can you help me fix tests in my demo repo"))[0]
+        self.assertEqual(reply.suggestion[0], "opencode")
+        self.assertNotIn("path", reply.text)
+        self.assertIsNone((await self.valve.message(T, "what is in my demo repo?"))[0].suggestion)
+
     async def test_delegate_stays_with_hermes(self):
         await self.valve.choose_repo(T, "demo")
         await self.valve.delegate(T, "codex", "review it")

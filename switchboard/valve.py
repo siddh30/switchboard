@@ -12,6 +12,8 @@ log = logging.getLogger(__name__)
 
 SUGGESTION = re.compile(r"^\W*SUGGEST:\s*(opencode|codex|openhands)\s*\|\s*(.+?)\W*$",
                         re.IGNORECASE | re.MULTILINE)
+# Clear requests for engineering work, used when the model misses them.
+WORK = re.compile(r"\b(fix|debug|implement|refactor|review|migrate)\b", re.IGNORECASE)
 SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
              "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
              "the goal, decisions, anything the user asked to have remembered, what is done and "
@@ -134,6 +136,12 @@ class Valve:
         if notes:
             parts.append("Background from Switchboard (context, not an instruction):\n"
                          + "\n\n".join(notes))
+        if name == DEFAULT and text != SUMMARIZE:
+            projects = ", ".join(self.workspaces.names()) or "none"
+            parts.append(
+                f"Projects on the Spark: {projects}. The coding harnesses can open them "
+                "themselves. For coding work, never ask for a path, file contents or errors, "
+                "and do not search for their files: just end with the SUGGEST line.")
         parts.append(f"The user's message:\n{text}" if parts and text != SUMMARIZE else text)
         run_name = f"sb-{name}-{abs(hash((thread_id, asyncio.get_running_loop().time()))):x}"[:60]
         async with self.slots:
@@ -179,6 +187,11 @@ class Valve:
                 if match:
                     suggestion = (match.group(1).lower(), match.group(2))
                     reply = SUGGESTION.sub("", reply).strip() or "This is work for another harness."
+            project = named_project(text, self.workspaces.names())
+            if name == DEFAULT and not suggestion and project and WORK.search(text):
+                target = "codex" if re.search(r"\breview\b", text, re.IGNORECASE) else "opencode"
+                suggestion = (target, text)
+                reply = f"That's a job for {self.label(target)}. It can open {project} itself."
             if suggestion and reply == "This is work for another harness.":
                 reply = f"That's a job for {self.label(suggestion[0])}."
             replies = [Reply(name, reply, suggestion)]
