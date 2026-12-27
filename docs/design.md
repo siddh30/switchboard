@@ -14,6 +14,16 @@ default. The valve is code: a model may suggest a transfer, only you turn it.
 | Reviewing, read-only | Codex | `/transfer-to-codex` |
 | Long workflow tasks | OpenHands | `/transfer-to-openhands` |
 
+## Hermes suggests, it never stands in
+
+Hermes does its own non-coding work. For work that belongs to another harness
+(coding, review, long tasks) it only suggests the transfer. It does not do the
+work itself and does not delegate it, even if you decline the suggestion.
+
+Enforce this with settings, not only instructions: the Hermes profile behind
+Switchboard has delegation, code execution, file editing and terminal tools
+turned off.
+
 ## Architecture
 
 ```mermaid
