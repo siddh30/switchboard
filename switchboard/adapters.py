@@ -103,11 +103,14 @@ class Hermes:
 
 
 class Sandboxed:
-    sandboxed, read_only = True, False
+    sandboxed, read_only, may_use_ssh = True, False, False
 
     def __init__(self, data):
         self.state = Path(data) / "state" / self.name
         self.state.mkdir(parents=True, exist_ok=True)
+        # Off unless you opt in: with SSH the container is no longer a boundary.
+        wanted = self.may_use_ssh and os.getenv("SWITCHBOARD_SSH") == "1"
+        self.ssh = Path(data) / "ssh" if wanted else None
         self.configure()
 
     def configure(self):
@@ -121,7 +124,7 @@ class Sandboxed:
 
     async def execute(self, command, work, on_line, run_name, env=None, stdin=None):
         args = sandbox.argv(run_name, command, work, state=self.state,
-                            read_only=self.read_only, env=env)
+                            read_only=self.read_only, env=env, ssh=self.ssh)
 
         async def stop(process):
             await sandbox.kill(run_name)
@@ -131,7 +134,7 @@ class Sandboxed:
 
 
 class OpenCode(Sandboxed):
-    name, label = "opencode", "OpenCode"
+    name, label, may_use_ssh = "opencode", "OpenCode", True
 
     def configure(self):
         config = {
@@ -243,7 +246,7 @@ class JsonObjects:
 
 
 class OpenHands(Sandboxed):
-    name, label = "openhands", "OpenHands"
+    name, label, may_use_ssh = "openhands", "OpenHands", True
 
     async def run(self, session_id, prompt, work, progress, run_name):
         command = ["openhands", "--headless", "--json", "--override-with-envs"]

@@ -118,6 +118,17 @@ it out of Git and free of secrets.
 
     uv run python -m unittest
 
+## Optional: SSH for the coding agents
+
+Off by default. With `SWITCHBOARD_SSH=1`, OpenCode and OpenHands can SSH to the
+hosts listed in `$SWITCHBOARD_DATA/ssh/config`, using a key kept there just for
+them.
+
+**This removes the sandbox for those two.** They approve their own commands, so
+on any host that accepts the key they can change or permanently delete whatever
+that account can. Codex and Hermes never get it. To revoke, delete the key's
+line from each host's `authorized_keys`.
+
 ## Status and limits
 
 The four harnesses have been run end to end from the terminal on a DGX Spark.
