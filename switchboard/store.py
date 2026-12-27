@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS echo_log (session_id TEXT, text TEXT);
 
 class Store:
     def __init__(self, path=":memory:"):
-        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        self.db = sqlite3.connect(path, isolation_level=None)
         self.db.executescript(SCHEMA)
 
     def _one(self, sql, *args):
