@@ -15,6 +15,7 @@ def argv(name, command, work, state=None, read_only=False, network=True, env=Non
             "--memory", "12g",
             # Host networking: the model server listens on localhost only.
             "--network", "host" if network else "none",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
             "-v", f"{work}:/work{':ro' if read_only else ''}"]
     if state:
         args += ["-v", f"{state}:/state", "-e", "HOME=/state"]

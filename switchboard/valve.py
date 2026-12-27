@@ -12,9 +12,11 @@ log = logging.getLogger(__name__)
 
 SUGGESTION = re.compile(r"^\W*SUGGEST:\s*(opencode|codex|openhands)\s*\|\s*(.+?)\W*$",
                         re.IGNORECASE | re.MULTILINE)
-SUMMARIZE = ("Summarize this conversation for a colleague taking over, in at most 8 short "
-             "bullet points: the goal, decisions made, what is done and what is left. "
-             "Reply with the summary only and do not use any tools.")
+SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
+             "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
+             "the goal, decisions, anything the user asked to have remembered, what is done and "
+             "what is left. Reply with the summary only. Do not use tools and do not add a "
+             "SUGGEST line.")
 INSTRUCTIONS = {
     "hermes": (
         "You are Hermes behind Switchboard. You handle chat, research, planning and other "
@@ -25,11 +27,11 @@ INSTRUCTIONS = {
         "opencode writes and fixes code, codex reviews code without editing, openhands "
         "does long multi-step engineering tasks. Add that line only for such work."),
     "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
-                "branch. Do not push. If a decision is the user's to make, ask and stop.",
+                "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop.",
     "codex": "You are the reviewer. /work is read-only: report findings with file and "
              "line, do not try to edit. Compare against commit {base}.",
     "openhands": "You handle long multi-step tasks. Work only in /work, a git clone on the "
-                 "task branch. Do not push.",
+                 "task branch. Switchboard commits for you; do not commit or push.",
 }
 
 
@@ -172,6 +174,9 @@ class Valve:
             raise RuntimeError(f"Couldn't summarize ({error}). Transfer with fresh to go "
                                "without context.") from error
         summary = SUGGESTION.sub("", summary).strip()
+        if not summary:
+            raise RuntimeError(f"{self.label(source)} returned an empty summary. Try again, or "
+                               "transfer with fresh.")
         return f"Summary from {self.label(source)}:\n{summary}"
 
     async def _open(self, thread_id, target, fresh, progress, task_text=None):

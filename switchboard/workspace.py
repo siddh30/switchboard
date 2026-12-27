@@ -58,6 +58,9 @@ class Workspaces:
         # A task with no starting commit never ran, so a leftover folder is safe to redo.
         shutil.rmtree(path, ignore_errors=True)
         await git("clone", "-q", "--no-hardlinks", str(source), str(path), cwd=self.tasks)
+        # Written before any harness has touched the clone.
+        with open(path / ".git" / "info" / "exclude", "a") as exclude:
+            exclude.write("__pycache__/\n*.pyc\n.pytest_cache/\nnode_modules/\n.venv/\n")
         await self.inside(task_id, f"git checkout -q -b {self.branch(task_id)}")
         return base
 
