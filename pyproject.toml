@@ -1,0 +1,15 @@
+[project]
+name = "switchboard"
+version = "0.1.0"
+description = "One chat, one open harness at a time"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["discord.py>=2.4", "python-dotenv>=1.0"]
+
+[project.scripts]
+switchboard = "switchboard.bot:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
