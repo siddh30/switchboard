@@ -28,7 +28,8 @@ Every harness gets the same adapter:
 - [ ] Transfer banner, per-harness name and avatar, pinned status
 - [ ] Failed transfer leaves you with Hermes
 - [ ] Hermes adapter (default)
-- [ ] Hermes profile cannot delegate, run code, edit files or use a terminal
+- [ ] Hermes profile cannot spawn sub-agents, run code, edit files or use a terminal
+- [ ] Hermes can delegate through the valve, after you approve
 - [ ] Asked to fix code, Hermes suggests a transfer and changes nothing
 - [ ] OpenCode adapter
 - [ ] Codex adapter (review, read-only), pointed at the local model

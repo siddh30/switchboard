@@ -14,15 +14,29 @@ default. The valve is code: a model may suggest a transfer, only you turn it.
 | Reviewing, read-only | Codex | `/transfer-to-codex` |
 | Long workflow tasks | OpenHands | `/transfer-to-openhands` |
 
-## Hermes suggests, it never stands in
+## Hermes is a middle manager
 
-Hermes does its own non-coding work. For work that belongs to another harness
-(coding, review, long tasks) it only suggests the transfer. It does not do the
-work itself and does not delegate it, even if you decline the suggestion.
+Hermes does its own non-coding work. Coding, review and long tasks belong to
+other harnesses: Hermes may pass them on, but never does them itself, even if
+you decline.
 
-Enforce this with settings, not only instructions: the Hermes profile behind
-Switchboard has delegation, code execution, file editing and terminal tools
-turned off.
+| Mode | When | Who you talk to |
+|---|---|---|
+| Transfer | You want to work back and forth | The harness |
+| Delegate | A clear task you want done in the background | Hermes |
+
+Rules for delegation:
+- Hermes proposes the harness and the brief; you approve with one tap.
+- It goes through the valve, like a transfer. Hermes's built-in sub-agents stay
+  off, because they would do the work as Hermes.
+- Hermes reports the harness's result and names the harness. It does not fix
+  or finish the work itself.
+- If the harness has a question, Switchboard offers to transfer you to it.
+- One writer per task branch.
+
+Enforce "never does it itself" with settings: the Hermes profile behind
+Switchboard has sub-agents, code execution, file editing and terminal tools
+turned off. Its only route to other harnesses is the valve.
 
 ## Architecture
 
@@ -67,7 +81,7 @@ stateDiagram-v2
     OH --> H: task-complete or reset-harness
 ```
 
-While another harness is open, Hermes receives nothing.
+While you are transferred to another harness, Hermes receives nothing.
 
 ## A transfer from start to finish
 
