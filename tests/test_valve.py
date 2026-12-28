@@ -240,6 +240,21 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Search it first", prompt)
         self.assertLess(len(prompt), 5_000)
 
+    async def test_instructions_sent_mid_task_are_passed_on_next(self):
+        release, adapter = asyncio.Event(), self.a["hermes"]
+        normal = adapter.run
+
+        async def slow(*args, **kwargs):
+            await release.wait()
+            return await normal(*args, **kwargs)
+
+        adapter.run = slow
+        first = asyncio.ensure_future(self.valve.message(T, "plan a trip"))
+        await asyncio.sleep(0.01)
+        self.assertIn("Got it", (await self.valve.message(T, "make it in May"))[0].text)
+        release.set()
+        self.assertEqual((await first)[-1].then, "make it in May")
+
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
 

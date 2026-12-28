@@ -67,6 +67,8 @@ sequenceDiagram
 - **Attachments belong to tasks.** Every harness on a task can open its files and
   read long documents in parts. `/task-complete` deletes them. In chat with
   Hermes only the latest files are kept.
+- **You can add instructions mid-task.** They are queued and reach the harness
+  as soon as its current step finishes. `/stop` cancels.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 

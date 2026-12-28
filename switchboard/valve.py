@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import shutil
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
@@ -103,6 +104,8 @@ class Valve:
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.pending = {}  # thread_id -> action waiting to hear which project
         self.files_dir = Path(files_dir or tempfile.mkdtemp())
+        self.queued = {}  # thread_id -> messages sent while something was running
+        self.queued_files = {}  # thread_id -> files that came with them
         self.asked = {}  # thread_id -> what to check with Hermes, waiting for yes or no
 
     # --- small helpers ---
@@ -156,6 +159,17 @@ class Valve:
     def _notice(self, text):
         return Reply(BOT, text)
 
+    def queue(self, thread_id, text, files=()):
+        """Keep a message that arrived mid-task; it goes to the harness next."""
+        if files:
+            folder = self.files_dir / f"queued-{thread_id}"
+            folder.mkdir(parents=True, exist_ok=True)
+            kept = self.queued_files.setdefault(thread_id, [])
+            kept += [Path(shutil.move(f, folder / f.name)) for f in files]
+        self.queued.setdefault(thread_id, []).append(text)
+        return [self._notice("📥 Got it. I'll pass that on as soon as this step finishes. "
+                             "/stop cancels both.")]
+
     async def _guard(self, thread_id, work, retry=None):
         """One action per thread at a time, cancellable with stop()."""
         if self.busy(thread_id):
@@ -163,21 +177,31 @@ class Valve:
         async with self.locks[thread_id]:
             task = self.running[thread_id] = asyncio.ensure_future(work())
             try:
-                return await task
+                replies = await task
+                # A hand-off already in flight goes first; the queue follows it.
+                if self.queued.get(thread_id) and not any(r.then for r in replies):
+                    replies[-1].then = "\n".join(self.queued.pop(thread_id))
+                return replies
             except NeedProject:
                 self.pending[thread_id] = retry
                 names = self.workspaces.names()
                 if not names:
-                    return [self._notice("You have no projects yet. /repo new:True creates one.")]
-                return [self._notice(f"Sure. Which project do you mean: {', '.join(names)}?")]
+                    text = "You have no projects yet. /repo new:True creates one."
+                else:
+                    text = f"Sure. Which project do you mean: {', '.join(names)}?"
             except asyncio.CancelledError:
-                return [self._notice("⏹️ Stopped. Nothing was switched or deleted.")]
+                text = "⏹️ Stopped. Nothing was switched or deleted."
             except Exception as error:
                 log.exception("action failed")
-                return [self._notice(f"⚠️ Failed: {str(error)[-700:]}\n"
-                                     f"Open: {self.label(self.active(thread_id))}")]
+                text = (f"⚠️ Failed: {str(error)[-700:]}\n"
+                        f"Open: {self.label(self.active(thread_id))}")
             finally:
                 self.running.pop(thread_id, None)
+            dropped = self.queued.pop(thread_id, None)
+            self.queued_files.pop(thread_id, None)
+            if dropped:
+                text += "\nNot passed on, send again if still wanted: " + " / ".join(dropped)[:500]
+            return [self._notice(text)]
 
     def stop(self, thread_id):
         task = self.running.get(thread_id)
@@ -261,6 +285,9 @@ class Valve:
 
     # --- actions ---
     async def message(self, thread_id, text, progress=silent, files=()):
+        if self.busy(thread_id):
+            return self.queue(thread_id, text, files)
+        files = list(files) + self.queued_files.pop(thread_id, [])
         retry = self.pending.pop(thread_id, None)
         if retry and self.active(thread_id) == DEFAULT:
             project = named_project(text, self.workspaces.names())

@@ -245,15 +245,19 @@ class Switchboard(discord.Client):
             return
         text = text or "Look at what I attached."
         files = []
-        if message.attachments and not self.valve.busy(key):
+        if message.attachments:
             try:
                 files = await self.download(message)
             except (discord.HTTPException, OSError) as error:
                 await self.post(message.channel, Reply(BOT, f"⚠️ Couldn't read that file: {error}"))
                 return
-        title = f"{self.valve.label(self.valve.active(key))} working"
-        await self.perform(message.channel, title,
-                           lambda p: self.valve.message(key, text, p, files))
+        if self.valve.busy(key):
+            for reply in self.valve.queue(key, text, files):
+                await self.post(message.channel, reply)
+        else:
+            title = f"{self.valve.label(self.valve.active(key))} working"
+            await self.perform(message.channel, title,
+                               lambda p: self.valve.message(key, text, p, files))
         if files:
             shutil.rmtree(files[0].parent, ignore_errors=True)
 
