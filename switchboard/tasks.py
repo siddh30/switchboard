@@ -98,7 +98,9 @@ class Tasks:
                 branch = await self.workspaces.publish(task["id"], task["repo"])
             label = f"t-{task['id']:03d}"
             where = (f"Branch {branch} is in {task['repo']}, ready for you to merge."
-                     if branch else "No files changed.")
+                     if branch else
+                     "Nothing to merge: the project folder is unchanged. Edits made elsewhere over "
+                     "SSH are live already and aren't counted here.")
             self.store.add_note(thread_id, DEFAULT,
                                 f"Task {label} completed. {where}\n{summary}\n{stat}")
             self.store.close_task(task["id"], "done", summary)
