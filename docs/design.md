@@ -82,6 +82,7 @@ sequenceDiagram
 | `/resume [task]` | Reopen an earlier task with its harness conversation |
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/reset-harness` | Return to Hermes, sending nothing |
+| `/reset-dm` | In a DM: every harness starts over; messages stay |
 | `/reset-thread` | Start over and delete the thread's messages, pinned ones excepted (asks first); older tasks can still be picked up |
 | `/status`, `/stop` | Who is open; cancel what is running |
 

@@ -91,6 +91,7 @@ SSH when you ask. Those changes are live: there is no branch to review.
 |---|---|
 | `/repo name:<project> [new:True]` | Choose or create the project for this thread |
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
+| `/reset-dm` | In a DM: every harness starts over; messages stay |
 | `/reset-thread` | Start over and delete the thread's messages, pinned ones excepted (asks first); older tasks can still be picked up |
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/resume [task:N]` | Pick a task back up with its harness conversation; no number lists tasks |

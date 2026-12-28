@@ -580,13 +580,21 @@ class Switchboard(discord.Client):
         async def reset_harness(interaction: discord.Interaction):
             await self.command(interaction, "Resetting", lambda key, p: valve.reset_harness(key))
 
+        async def reset_dm(interaction: discord.Interaction):
+            if not isinstance(interaction.channel, discord.DMChannel):
+                await interaction.response.send_message(
+                    "/reset-dm only works in a DM. Here, use /reset-thread.", ephemeral=True)
+                return
+            await self.command(interaction, "Resetting", lambda key, p: valve.reset_thread(key))
+
         async def reset_thread(interaction: discord.Interaction):
             if interaction.user.id not in self.allowed_users:
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
             if not isinstance(interaction.channel, discord.Thread):
                 await interaction.response.send_message(
-                    "/reset-thread only works inside a server thread.", ephemeral=True)
+                    "/reset-thread only works inside a server thread. In a DM, use /reset-dm.",
+                    ephemeral=True)
                 return
             await interaction.response.send_message(
                 "Every harness starts over, and the messages in this thread are permanently "
@@ -620,6 +628,7 @@ class Switchboard(discord.Client):
 
         self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
         self._add("reset-harness", "Return to Hermes without a summary", reset_harness)
+        self._add("reset-dm", "Start every harness over in this DM; messages stay", reset_dm)
         self._add("reset-thread", "Start every harness over and delete this thread's messages", reset_thread)
         self._add("new-task", "Start a new task in this harness", new_task)
         self._add("resume", "Pick an earlier task back up (no number lists them)", resume)
