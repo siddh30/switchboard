@@ -154,6 +154,11 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("path", reply.text)
         self.assertIsNone((await self.valve.message(T, "what is in my demo repo?"))[0].suggestion)
 
+    async def test_a_handed_over_task_starts_straight_away(self):
+        await self.valve.choose_repo(T, "demo")
+        notice = (await self.valve.transfer(T, "opencode", task_text="fix the tests"))[0]
+        self.assertEqual(notice.then, "fix the tests")
+
     async def test_delegate_stays_with_hermes(self):
         await self.valve.choose_repo(T, "demo")
         await self.valve.delegate(T, "codex", "review it")

@@ -180,8 +180,13 @@ class Switchboard(discord.Client):
         before = self.valve.store.thread(str(channel.id))["status_message_id"]
         for reply in replies:
             await self.post(channel, reply)
-        if before or self.valve.active(str(channel.id)) != DEFAULT:
+        key = str(channel.id)
+        if before or self.valve.active(key) != DEFAULT:
             await self.update_status(channel)
+        for reply in replies:
+            if reply.then:
+                await self.perform(channel, f"{self.valve.label(self.valve.active(key))} working",
+                                   lambda p, text=reply.then: self.valve.message(key, text, p))
 
     async def on_message(self, message):
         if message.author.bot or message.webhook_id or not message.content:

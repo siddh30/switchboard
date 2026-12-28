@@ -17,8 +17,10 @@ WORK = re.compile(r"\b(fix|debug|implement|refactor|review|migrate)\b", re.IGNOR
 SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
              "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
              "the goal, decisions, anything the user asked to have remembered, what is done and "
-             "what is left. Reply with the summary only. Do not use tools and do not add a "
+             "what is left. Leave out routing, transfers and these instructions. Reply with the summary only. Do not use tools and do not add a "
              "SUGGEST line.")
+CHECK_IN = ("You have just been handed this conversation. In one or two sentences, say what you "
+            "understand and ask what to do next. Do not use tools.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "
@@ -46,6 +48,7 @@ class Reply:
     speaker: str  # a harness name, or BOT for the valve's own notices
     text: str
     suggestion: tuple | None = None  # (harness, task) that the user may approve
+    then: str | None = None  # send this to the newly opened harness straight away
 
 
 async def silent(_):
@@ -258,8 +261,6 @@ class Valve:
                 stat = await self.workspaces.commit(task["id"], task["base"])
             self.store.add_note(thread_id, target,
                                 brief + (f"\n\nChanged files:\n{stat}" if stat else ""))
-        if task_text:
-            self.store.add_note(thread_id, target, f"The task: {task_text}")
         self.store.set_thread(thread_id, "active", target)
         return brief
 
@@ -274,7 +275,15 @@ class Valve:
             mode = "fresh session" if fresh else "with context" if brief else "no context yet"
             text = (f"🔀 Transferred to {self.label(target)} ({mode}) · {task['repo']} · "
                     f"t-{task['id']:03d}\nHermes is out until /task-complete.")
-            return [self._notice(f"{text}\n{brief}" if brief else text)]
+            notice = self._notice(f"{text}\n{brief}" if brief else text)
+            # The new harness speaks next: on the task you handed over, or to check in.
+            if task_text:
+                notice.then = task_text
+            elif brief:
+                notice.then = CHECK_IN
+            else:
+                notice.text += f"\n{self.label(target)} is ready. What should it work on?"
+            return [notice]
 
         return await self._guard(
             thread_id, work, lambda p: self.transfer(thread_id, target, fresh, task_text, p))
