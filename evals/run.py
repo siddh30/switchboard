@@ -17,7 +17,7 @@ from pathlib import Path
 
 from switchboard import intent
 from switchboard.adapters import Steering, real_adapters
-from switchboard.valve import INSTRUCTIONS, MIDTASK, SUGGESTION
+from switchboard.prompts import INSTRUCTIONS, MIDTASK, SUGGESTION
 
 CASES = Path(__file__).with_name("intent_cases.json")
 BROKEN = "def add(a, b):\n    return a - b\n"

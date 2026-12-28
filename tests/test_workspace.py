@@ -1,6 +1,5 @@
 """Real git, with the container stood in for by a local shell."""
 
-import asyncio
 import subprocess
 import tempfile
 import unittest

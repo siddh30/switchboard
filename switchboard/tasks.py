@@ -1,0 +1,173 @@
+"""Tasks and projects: start, park, pick back up, complete."""
+
+import re
+
+from . import files as attachments
+from .prompts import DEFAULT, SUGGESTION
+from .replies import Reply, silent
+
+
+class NeedProject(RuntimeError):
+    pass
+
+
+def named_project(text, names):
+    """The one project mentioned in the text, or None."""
+    text = re.sub(r"\bfrom scratch\b", "", text or "", flags=re.IGNORECASE)
+    found = []
+    for name in names:
+        words = "[ _-]?".join(map(re.escape, re.split(r"[_-]", name)))
+        if re.search(rf"(?<![\w-]){words}(?![\w-])", text, re.IGNORECASE):
+            found.append(name)
+    return found[0] if len(found) == 1 else None
+
+
+class Tasks:
+    """Everything that changes which task or project a thread is on."""
+
+    # --- actions ---
+    def _choices(self, thread_id, text):
+        """Up to three tasks to offer, any you named first."""
+        current = self.store.open_task(thread_id)
+        tasks = [t for t in self.store.tasks(thread_id, 20)
+                 if not current or t["id"] != current["id"]]
+        named = {int(n) for n in re.findall(r"\bt-0*(\d+)\b", text, re.IGNORECASE)}
+        tasks.sort(key=lambda t: t["id"] not in named)
+        return [(t["id"], f"t-{t['id']:03d} · {t['title'] or t['repo']}"[:80]) for t in tasks[:3]]
+
+    def _use(self, thread_id, repo):
+        if repo != self.store.thread(thread_id)["repo"]:
+            self._park(thread_id)
+            self.store.set_thread(thread_id, "repo", repo)
+
+    async def _ensure_task(self, thread_id, text=None):
+        """The thread's task folder. A project named in the request wins."""
+        names = self.workspaces.names()
+        repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
+                or (names[0] if len(names) == 1 else None))
+        if not repo:
+            raise NeedProject()
+        self._use(thread_id, repo)
+        task = self.store.open_task(thread_id)
+        if task is not None and task["base"] is not None:
+            return task
+        task_id = task["id"] if task else self.store.new_task(thread_id, repo)
+        self.store.set_base(task_id, await self.workspaces.prepare(task_id, repo))
+        return self.store.open_task(thread_id)
+
+    def _park(self, thread_id):
+        task = self.store.open_task(thread_id)
+        if task is not None:
+            self.store.close_task(task["id"], "parked")
+
+    def _reopen(self, thread_id, task):
+        current = self.store.open_task(thread_id)
+        if current is None or current["id"] != task["id"]:
+            self._park(thread_id)
+            self.store.reopen(task["id"])
+        self.store.set_thread(thread_id, "repo", task["repo"])
+        return self.store.open_task(thread_id)
+
+    async def task_complete(self, thread_id, progress=silent):
+        async def work():
+            name, task = self.active(thread_id), self.store.open_task(thread_id)
+            if task is None or task["base"] is None:
+                return [self._notice("No open task here.")]
+            summary = ""
+            if name != DEFAULT:
+                summary = await self._brief(thread_id, name, progress)
+            await self._outside(task, progress)
+            task = self.store.open_task(thread_id)
+            stat = await self.workspaces.commit(task["id"], task["base"])
+            branch = ""
+            if stat:
+                branch = await self.workspaces.publish(task["id"], task["repo"])
+            label = f"t-{task['id']:03d}"
+            where = (f"Branch {branch} is in {task['repo']}, ready for you to merge."
+                     if branch else "No files changed.")
+            self.store.add_note(thread_id, DEFAULT,
+                                f"Task {label} completed. {where}\n{summary}\n{stat}")
+            self.store.close_task(task["id"], "done", summary)
+            self.log(thread=thread_id, event="completed", harness=name, task=label,
+                     title=task["title"], changed=bool(stat))
+            attachments.discard(self.files_dir / label)
+            attachments.discard(self.shelf(thread_id, DEFAULT))
+            self.store.set_thread(thread_id, "active", DEFAULT)
+            self.store.set_thread(thread_id, "repo", None)
+            return [self._notice(f"↩️ Back with Hermes. {label} done. {where}\n{summary}".strip())]
+
+        return await self._guard(thread_id, work)
+
+    async def route_back(self, thread_id, wanted, progress=silent):
+        """The user agreed: leave this task open and have Hermes look for the other one."""
+        self.asked.pop(thread_id, None)
+        number = re.fullmatch(r"t-0*(\d+)", wanted)
+        here = self.store.open_task(thread_id)
+        self.store.set_thread(thread_id, "active", DEFAULT)
+        if number:
+            return await self.resume(thread_id, int(number.group(1)))
+
+        async def work():
+            others = [f"t-{t['id']:03d} · {t['repo']} · {t['title'] or 'no description'}"
+                      + (f" · {t['summary']}"[:400] if t["summary"] else "")
+                      for t in self.store.tasks(thread_id)
+                      if not here or t["id"] != here["id"]]
+            if not others:
+                return [self._notice("Back with Hermes. There are no other tasks here.")]
+            self.store.add_note(thread_id, DEFAULT, "Earlier tasks in this thread:\n"
+                                                    + "\n".join(others))
+            reply = await self._turn(
+                thread_id, DEFAULT,
+                f"I want to pick back up: {wanted}. Which earlier task was that? If one matches, "
+                "name it and tell me to say 'pick up t-<number>'. If none does, say so.", progress)
+            return [Reply(DEFAULT, SUGGESTION.sub("", reply).strip())]
+
+        return await self._guard(thread_id, work)
+
+    async def resume(self, thread_id, number=None):
+        """Pick a task back up, with the harness and conversation it had."""
+        async def work():
+            task = number and self.store.task(thread_id, number)
+            if not task or task["base"] is None:
+                lines = [f"t-{t['id']:03d} · {t['repo']} · {t['state']}"
+                         + (f" · {t['title'][:60]}" if t["title"] else "")
+                         for t in self.store.tasks(thread_id)]
+                listing = "\n".join(lines) or "none yet"
+                return [self._notice(f"Tasks here (say \"pick up t-<number>\" or use /resume):\n{listing}")]
+            self._reopen(thread_id, task)
+            harness = self.store.last_harness(self._key(thread_id, "opencode")) or DEFAULT
+            self.store.set_thread(thread_id, "active", harness)
+            had = (f"{self.label(harness)} has its earlier conversation." if harness != DEFAULT
+                   else "No saved conversation; transfer to a harness to continue.")
+            return [self._notice(f"⏯️ Picked up t-{task['id']:03d} · {task['repo']}. {had}")]
+
+        return await self._guard(thread_id, work)
+
+    async def new_task(self, thread_id):
+        async def work():
+            if self.active(thread_id) == DEFAULT:
+                return [self._notice("Transfer to a harness first.")]
+            self._park(thread_id)
+            task = await self._ensure_task(thread_id)
+            return [self._notice(f"🆕 t-{task['id']:03d} started in {task['repo']}.")]
+
+        return await self._guard(thread_id, work)
+
+    async def choose_repo(self, thread_id, name=None, new=False):
+        async def work():
+            names = self.workspaces.names()
+            if not name:
+                current = self.store.thread(thread_id)["repo"] or "none"
+                return [self._notice(f"Project: {current}\nAvailable: {', '.join(names) or 'none'}")]
+            if new:
+                await self.workspaces.create_project(name)
+            elif name not in names:
+                return [self._notice(f"No project called {name}. Use new:True to create it.")]
+            if self.store.thread(thread_id)["repo"] != name:
+                self._park(thread_id)
+                self.store.set_thread(thread_id, "active", DEFAULT)
+                self.store.set_thread(thread_id, "repo", name)
+            test = self.tests.get(name)
+            return [self._notice(f"📁 Project: {name}" + (f" · tests: {test}" if test else ""))]
+
+        return await self._guard(thread_id, work)
