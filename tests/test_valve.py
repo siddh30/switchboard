@@ -192,6 +192,8 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         reply = (await self.valve.message(T, f"pick back up t-{first:03d}"))[0]
         self.assertIn("Connect to Hermes", reply.text)
         self.assertEqual(self.valve.active(T), "codex")
+        inside = (await self.valve.message(T, "continue the task, resume the last step"))[0]
+        self.assertEqual(inside.speaker, "codex")
         await self.valve.reset_harness(T)
         await self.valve.message(T, f"pick back up t-{first:03d}")
         self.assertEqual((self.valve.active(T), self.valve.store.open_task(T)["id"]),

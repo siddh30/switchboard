@@ -19,8 +19,9 @@ RESUME = re.compile(
     r"\b(?:pick(?:ing)?(?:\s+back)?(?:\s+up)?|resume|reopen|continue|go(?:ing)?\s+back\s+to)\s+"
     r"(?:(?:a|an|the|that|my)\s+)?(?:(?:previous|earlier|old|last|other)\s+)?"
     r"(?:(?:task\s+)?t-0*(\d+)\b|task\b(?![ -](?:list|button|queue|runner)))", re.IGNORECASE)
-ASK_HERMES = ("If the user wants to go back to another or earlier task, do not do it yourself: "
-              "ask them to connect to Hermes with /reset-harness or /task-complete.")
+ASK_HERMES = ("Items, steps and to-dos within your current task are yours to pick up and continue. "
+              "Only if the user wants a separate, earlier task, do not do it yourself: ask them "
+              "to connect to Hermes with /reset-harness or /task-complete.")
 SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
              "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
              "the goal, decisions, anything the user asked to have remembered, what is done and "
@@ -212,8 +213,9 @@ class Valve:
             number = int(wanted.group(1)) if wanted.group(1) else None
             if self.active(thread_id) == DEFAULT:
                 return await self.resume(thread_id, number)
+            # Only another task's number is unambiguous; the harness judges the rest.
             current = self.store.open_task(thread_id)
-            if not (number and current and current["id"] == number):
+            if number and not (current and current["id"] == number):
                 return [self._notice(
                     "Switching tasks goes through Hermes. Connect to Hermes with /reset-harness "
                     "(keeps this task open for later) or /task-complete (finishes it), then ask "
