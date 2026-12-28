@@ -324,7 +324,9 @@ class Valve:
                 full += ("\n\nYou were interrupted partway because the user added something. "
                          "Steps you had started:\n" + done + "\nCheck the current state before "
                          "redoing anything; the last step may be half done. Then finish the "
-                         "request, adjusted to what the user added, and give one reply.\n"
+                         "request with one reply. You must take what the user added into "
+                         "account: follow corrections over the original request, and include "
+                         "anything added.\n"
                          "The user added:\n" + "\n".join(added))
             kwargs = {**extra, "images": images} if images else extra
             run = asyncio.ensure_future(adapter.run(
