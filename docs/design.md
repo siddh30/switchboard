@@ -170,6 +170,18 @@ The bridges are in `switchboard/bridges/` and share one protocol of JSON lines.
 
 An urgent message, or Stop now, cuts the step short.
 
+## Restarts
+
+The open harness, sessions, tasks, waiting messages and unanswered buttons are
+in SQLite. A job cut off by a restart is reported in its thread, with anything
+not passed on, and is not run again on its own. Containers left behind are
+stopped at startup.
+
+## Project tests
+
+Dependencies the project declares are installed into the task folder first, with
+network. The tests then run without it.
+
 ## Weekly review
 
 ```mermaid

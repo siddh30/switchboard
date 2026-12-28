@@ -78,8 +78,9 @@ sequenceDiagram
   there is still only one. OpenCode, Codex and OpenHands read them between their
   own steps; Hermes is restarted with your addition once the running step ends. An urgent message,
   or the Stop now button, cuts the step short.
-- **Small state.** One SQLite file, so the open harness and its sessions survive
-  a restart.
+- **Small state.** One SQLite file, so the open harness, sessions, waiting
+  messages and unanswered buttons survive a restart. A job cut off by a restart
+  is reported to you and never re-run on its own.
 
 ## Commands
 
@@ -122,10 +123,15 @@ To use a separate bot, fill in `.env` from `.env.example` and run
 Projects are Git repositories under `SWITCHBOARD_PROJECTS`, each with at least
 one commit. Set the model with `SWITCHBOARD_MODEL` and `SWITCHBOARD_MODEL_URL`.
 
-Test commands go in `$SWITCHBOARD_DATA/tests.json`, and run without network
-using what is in `docker/Dockerfile`:
+Test commands go in `$SWITCHBOARD_DATA/tests.json`:
 
     {"my-project": "python3 -m pytest -q"}
+
+Before testing, dependencies declared in `uv.lock`, `requirements.txt`,
+`pyproject.toml` or `package.json` are installed into the task folder, with
+network. The tests then run without network. To install another way, use
+`{"my-project": {"setup": "make deps", "test": "make test"}}`. System packages
+belong in `docker/Dockerfile`.
 
 Facts every harness should know go in `$SWITCHBOARD_DATA/environment.md` (see
 [the example](environment.example.md)). It is read when a session starts. Keep

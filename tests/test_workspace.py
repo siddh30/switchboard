@@ -45,6 +45,13 @@ class WorkspaceTest(unittest.IsolatedAsyncioTestCase):
         sh(self.repo, f"git checkout -q {branch} && echo {text} > {name} && git add -A && "
                       f"{ME} commit -qm mine && git checkout -q main")
 
+    async def test_setup_runs_first_and_its_failure_is_reported(self):
+        passed, _ = await self.spaces.test(1, {"setup": "echo ready > dep", "test": "cat dep"})
+        self.assertTrue(passed)
+        passed, output = await self.spaces.test(1, {"setup": "echo no; exit 1", "test": "true"})
+        self.assertFalse(passed)
+        self.assertIn("install dependencies", output)
+
     async def test_publishing_never_overwrites_your_commits(self):
         await self.agent_writes("agent.txt", "x")
         self.assertEqual(await self.spaces.publish(1, "demo"), "agent/t-001")

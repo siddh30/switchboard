@@ -9,6 +9,16 @@ from . import sandbox
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
 GIT = "git -c user.name=Switchboard -c user.email=switchboard@localhost"
+# Installs what the project declares, inside the task folder. Lock files are not rewritten.
+SETUP = """set -e
+export UV_LINK_MODE=copy
+venv() { [ -d .venv ] || uv venv -q --system-site-packages --python /usr/bin/python3 .venv; }
+if [ -f uv.lock ]; then venv; uv sync -q --frozen
+elif [ -f requirements.txt ]; then venv; uv pip install -q --python .venv -r requirements.txt
+elif [ -f pyproject.toml ]; then venv; uv pip install -q --python .venv -r pyproject.toml
+fi
+if [ -f package.json ]; then npm install --silent --no-save --no-audit --no-fund; fi
+"""
 
 
 async def git(*args, cwd):
@@ -64,7 +74,8 @@ class Workspaces:
         await git("clone", "-q", "--no-hardlinks", str(source), str(path), cwd=self.tasks)
         # Written before any harness has touched the clone.
         with open(path / ".git" / "info" / "exclude", "a") as exclude:
-            exclude.write("__pycache__/\n*.pyc\n.pytest_cache/\nnode_modules/\n.venv/\n")
+            exclude.write("__pycache__/\n*.pyc\n.pytest_cache/\nnode_modules/\n.venv/\n"
+                          "*.egg-info/\n")
         await self.inside(task_id, f"git checkout -q -b {self.branch(task_id)}")
         return base
 
@@ -82,8 +93,17 @@ class Workspaces:
             task_id, f"git add -A && {{ git diff --cached --quiet || {GIT} commit -qm "
                      f"'t-{task_id:03d}: agent changes'; }} && git diff --stat {base} HEAD")
 
-    async def test(self, task_id, command):
-        code, output = await sandbox.run(["sh", "-c", command], self.path(task_id),
+    async def test(self, task_id, spec):
+        """Install dependencies (with network), then test (without).
+
+        spec is a command, or {"test": ..., "setup": ...} to install your own way."""
+        spec = {"test": spec} if isinstance(spec, str) else spec
+        code, output = await sandbox.run(["sh", "-c", spec.get("setup", SETUP)],
+                                         self.path(task_id), timeout=900)
+        if code:
+            return False, f"Couldn't install dependencies:\n{output[-1200:].strip()}"
+        script = 'export PATH="$PWD/.venv/bin:$PATH"\n' + spec["test"]
+        code, output = await sandbox.run(["sh", "-c", script], self.path(task_id),
                                          network=False, timeout=900)
         return code == 0, output[-1200:].strip()
 

@@ -168,6 +168,7 @@ class Tasks:
                 self.store.set_thread(thread_id, "active", DEFAULT)
                 self.store.set_thread(thread_id, "repo", name)
             test = self.tests.get(name)
+            test = test["test"] if isinstance(test, dict) else test
             return [self._notice(f"📁 Project: {name}" + (f" · tests: {test}" if test else ""))]
 
         return await self._guard(thread_id, work)
