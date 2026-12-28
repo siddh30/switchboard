@@ -84,10 +84,9 @@ class Hermes:
                 "--in", str(self.cwd), "-t", self.toolsets]
         if session_id:
             args += ["--resume", session_id]
-        if images:
-            args += ["--image", str(images[0])]
-            if len(images) > 1:
-                prompt += "\n\nMore images to look at: " + ", ".join(map(str, images[1:]))
+        if images:  # this mode has no --image flag; its vision tool opens local files
+            prompt += ("\n\nLook at these images with your vision tool before answering: "
+                       + ", ".join(map(str, images)))
         final = {}
 
         async def on_line(line):
