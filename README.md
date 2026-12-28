@@ -75,8 +75,8 @@ sequenceDiagram
 - **The model reads intent; you confirm.** No keyword rules. Switching to an
   earlier task or a new harness is always a button.
 - **You can add instructions mid-task, to any harness.** The reply adapts, and
-  there is still only one. OpenCode reads them between its own steps; the others
-  are restarted with your addition once the running step ends. An urgent message,
+  there is still only one. OpenCode, Codex and OpenHands read them between their
+  own steps; Hermes is restarted with your addition once the running step ends. An urgent message,
   or the Stop now button, cuts the step short.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.

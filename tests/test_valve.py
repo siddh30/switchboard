@@ -1,9 +1,11 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from switchboard.adapters import HarnessError, JsonObjects, Result
+from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
+                                  Steering)
 from switchboard.store import Store
 from switchboard.valve import Valve, named_project
 
@@ -377,15 +379,26 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("model down", (await self.valve.message(T, "hi"))[0].text)
 
 
-class ParserTest(unittest.TestCase):
-    def test_objects_split_across_lines(self):
-        parser = JsonObjects()
-        found = []
-        for line in ["banner\n", "{\n", '  "a": "x {y}",\n', '  "b": [1,\n', "  2]\n", "}\n",
-                     "Agent { odd\n", '{"c": 3}\n']:
-            found += list(parser.feed(line))
-        self.assertEqual(found, [{"a": "x {y}", "b": [1, 2]}, {"c": 3}])
+class BridgeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_every_harness_speaks_the_same_protocol(self):
+        for kind in (OpenCode, Codex, OpenHands):
+            adapter, steering, steps = kind(Path(tempfile.mkdtemp())), Steering(), []
+            steering.add("labelled", raw="as typed")
 
+            async def execute(command, work, on_line, run_name, stdin=None, **_):
+                for event in ({"type": "session", "id": "s1"}, {"type": "progress", "text": "ls"},
+                              {"type": "steered", "id": 1}, {"type": "reply", "text": "done"}):
+                    await on_line(json.dumps(event))
+                return 0, ""
+
+            async def progress(line):
+                steps.append(line)
+
+            adapter.execute = execute
+            result = await adapter.run(None, "go", Path("."), progress, "n", steering=steering)
+            self.assertEqual((result.text, result.session_id, steering.unread()),
+                             ("done", "s1", []))
+            self.assertEqual(steps, ["ls", "read your new instruction"])
 
 if __name__ == "__main__":
     unittest.main()

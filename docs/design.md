@@ -162,7 +162,11 @@ sequenceDiagram
 | Harness | How it takes a message |
 |---|---|
 | OpenCode | Mid-turn, through `opencode serve` |
-| Codex, Hermes, OpenHands | Restarted once the running step ends |
+| Codex | Mid-turn, through `codex app-server` |
+| OpenHands | Mid-turn, through its Python library |
+| Hermes | Restarted once the running step ends |
+
+The bridges are in `switchboard/bridges/` and share one protocol of JSON lines.
 
 An urgent message, or Stop now, cuts the step short.
 

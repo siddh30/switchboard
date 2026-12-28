@@ -36,6 +36,8 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "the goal, decisions, anything the user asked to have remembered, what is done and "
              "what is left. Leave out routing, transfers and these instructions. Reply with the summary only. Do not use tools and do not add a "
              "SUGGEST line.")
+MIDTASK = ("[Sent by the user while you were working. Take it into account now: follow it over "
+           "the original request where they differ, and do not repeat finished steps.]\n")
 CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
             "{repo}. In one or two sentences, say what you understand and ask what to do next. "
             "Do not use tools.")
@@ -238,7 +240,8 @@ class Valve:
             paths = [f"/attach/{image.name}" for image in images]  # seen from the container
         else:
             paths = [str(image.relative_to(self.files_dir)) for image in images]
-        steering.add(text, paths, urgent)
+        labelled = MIDTASK + text if getattr(adapter, "steers", False) else text
+        steering.add(labelled, paths, urgent, raw=text)
         if urgent:
             return [Reply(BOT, f"🛑 Stopping {self.label(name)} to take that in.", ack=True,
                           urgent=True)]

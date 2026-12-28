@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import urllib.request
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,10 +29,10 @@ class Steering:
         self.inbox, self.waiting, self.count = asyncio.Queue(), {}, 0
         self.running, self.finished = {}, []  # steps under way; (step, result) once done
 
-    def add(self, text, images=(), urgent=False):
+    def add(self, text, images=(), urgent=False, raw=None):
         self.count += 1
         item = {"type": "steer", "id": self.count, "text": text, "images": list(images),
-                "urgent": urgent}
+                "urgent": urgent, "raw": raw or text}
         self.waiting[self.count] = item  # until the harness acknowledges it
         self.inbox.put_nowait(item)
 
@@ -52,7 +51,7 @@ class Steering:
             self.finished.append((label, str(output)))
 
     def unread(self):
-        return [item["text"] for item in self.waiting.values()]
+        return [item["raw"] for item in self.waiting.values()]
 
 
 class HarnessError(Exception):
@@ -193,29 +192,11 @@ class Sandboxed:
         return await stream(args, stdin, on_line, TURN_TIMEOUT, stop, inbox)
 
 
-class OpenCode(Sandboxed):
-    name, label, may_use_ssh = "opencode", "OpenCode", True
-    steers = True  # takes instructions mid-turn
+    steers = True  # every bridge takes instructions mid-turn
 
-    def configure(self):
-        config = {
-            "$schema": "https://opencode.ai/config.json", "model": f"spark/{MODEL}",
-            "share": "disabled", "autoupdate": False,
-            "provider": {"spark": {
-                "npm": "@ai-sdk/openai-compatible", "name": "Spark",
-                "options": {"baseURL": MODEL_URL, "apiKey": "local"},
-                "models": {MODEL: {"name": MODEL, "tool_call": True,
-                                   "attachment": True,
-                                   "modalities": {"input": ["text", "image"], "output": ["text"]},
-                                   "limit": {"context": 200000, "output": 16000}}}}},
-            # Nobody is there to answer a prompt; the container is the boundary.
-            "permission": {"*": "allow", "question": "deny"},
-        }
-        (self.state / "opencode.json").write_text(json.dumps(config, indent=1))
-
-    async def run(self, session_id, prompt, work, progress, run_name, images=(),
-                  attach=None, steering=None):
-        """Through a bridge, so instructions can be added while it works."""
+    async def bridged(self, script, session_id, prompt, work, progress, run_name, steering,
+                      images=(), attach=None, env=None, python="python3"):
+        """One turn through bridges/<script>, which speaks the same protocol for every harness."""
         steering = steering or Steering()
         final, errors_seen, sid = [], [], [session_id]
 
@@ -240,12 +221,38 @@ class OpenCode(Sandboxed):
         first = {"type": "prompt", "text": prompt, "session": session_id,
                  "images": [f"/attach/{image.name}" for image in images]}
         code, errors = await self.execute(
-            ["python3", "-u", "/bridge/opencode.py"], work, on_line, run_name,
-            stdin=json.dumps(first) + "\n", attach=attach, bridge=BRIDGES, inbox=steering.inbox,
-            env={"OPENCODE_CONFIG": "/state/opencode.json"})
+            [python, "-u", f"/bridge/{script}"], work, on_line, run_name,
+            stdin=json.dumps(first) + "\n", attach=attach, bridge=BRIDGES,
+            inbox=steering.inbox, env=env)
         if code or errors_seen or not final:
             raise HarnessError("; ".join(errors_seen) or errors[-600:] or "no reply")
         return Result(final[-1], sid[0])
+
+
+class OpenCode(Sandboxed):
+    name, label, may_use_ssh = "opencode", "OpenCode", True
+
+    def configure(self):
+        config = {
+            "$schema": "https://opencode.ai/config.json", "model": f"spark/{MODEL}",
+            "share": "disabled", "autoupdate": False,
+            "provider": {"spark": {
+                "npm": "@ai-sdk/openai-compatible", "name": "Spark",
+                "options": {"baseURL": MODEL_URL, "apiKey": "local"},
+                "models": {MODEL: {"name": MODEL, "tool_call": True,
+                                   "attachment": True,
+                                   "modalities": {"input": ["text", "image"], "output": ["text"]},
+                                   "limit": {"context": 200000, "output": 16000}}}}},
+            # Nobody is there to answer a prompt; the container is the boundary.
+            "permission": {"*": "allow", "question": "deny"},
+        }
+        (self.state / "opencode.json").write_text(json.dumps(config, indent=1))
+
+    async def run(self, session_id, prompt, work, progress, run_name, images=(),
+                  attach=None, steering=None):
+        return await self.bridged(
+            "opencode.py", session_id, prompt, work, progress, run_name, steering, images,
+            attach, env={"OPENCODE_CONFIG": "/state/opencode.json"})
 
 
 class Codex(Sandboxed):
@@ -262,66 +269,10 @@ class Codex(Sandboxed):
             'wire_api = "responses"\n')
 
     async def run(self, session_id, prompt, work, progress, run_name, images=(),
-                  attach=None, steps=None):
-        command = ["codex", "exec"] + (["resume"] if session_id else [])
-        command += ["--json", "--skip-git-repo-check"]
-        for image in images:
-            command.append(f"--image=/attach/{image.name}")
-        command += [session_id, "-"] if session_id else ["-"]
-        texts, failures, sid = [], [], [session_id]
-
-        async def on_line(line):
-            try:
-                event = json.loads(line)
-            except ValueError:
-                return
-            item = event.get("item", {})
-            if steps and item.get("type") == "command_execution":
-                if event.get("type") == "item.started":
-                    steps.started(item.get("id"), item.get("command", ""))
-                elif event.get("type") == "item.completed":
-                    steps.ended(item.get("id"), item.get("aggregated_output", ""))
-            if event.get("type") == "thread.started":
-                sid[0] = event["thread_id"]
-            elif event.get("type") == "turn.failed":
-                failures.append(event.get("error", {}).get("message", "turn failed")[:600])
-            elif item.get("type") == "agent_message":
-                texts.append(item.get("text", ""))
-            elif event.get("type") == "item.started" and item.get("type") == "command_execution":
-                await progress(f"running {item.get('command', '')}")
-
-        code, errors = await self.execute(command, work, on_line, run_name,
-                                          env={"CODEX_HOME": "/state"}, stdin=prompt,
-                                          attach=attach)
-        if code or failures or not texts:
-            raise HarnessError("; ".join(failures) or errors[-600:] or "no reply")
-        return Result(texts[-1], sid[0])
-
-
-class JsonObjects:
-    """OpenHands prints indented JSON objects between lines of plain text."""
-
-    def __init__(self):
-        self.buffer, self.decoder = "", json.JSONDecoder()
-
-    def feed(self, text):
-        self.buffer += text
-        while True:
-            start = self.buffer.find("{")
-            if start < 0:
-                self.buffer = ""
-                return
-            self.buffer = self.buffer[start:]
-            try:
-                value, end = self.decoder.raw_decode(self.buffer)
-            except ValueError as error:
-                # Incomplete objects wait for more text; a stray brace is skipped.
-                if error.pos >= len(self.buffer.rstrip()) or "Unterminated" in error.msg:
-                    return
-                self.buffer = self.buffer[1:]
-                continue
-            self.buffer = self.buffer[end:]
-            yield value
+                  attach=None, steering=None):
+        return await self.bridged(
+            "codex.py", session_id, prompt, work, progress, run_name, steering, images, attach,
+            env={"CODEX_HOME": "/state"})
 
 
 class OpenHands(Sandboxed):
@@ -329,50 +280,13 @@ class OpenHands(Sandboxed):
     sees_images = False
 
     async def run(self, session_id, prompt, work, progress, run_name, attach=None,
-                  steps=None):
-        command = ["openhands", "--headless", "--json", "--override-with-envs"]
-        if session_id:
-            command += ["--resume", session_id]
-        (self.state / f"{run_name}.txt").write_text(prompt)
-        command += ["-f", f"/state/{run_name}.txt"]
-        objects, texts, sid = JsonObjects(), [], [session_id]
-
-        async def on_line(line):
-            if line.startswith("Conversation ID:"):
-                sid[0] = str(uuid.UUID(line.split(":", 1)[1].strip()))
-            for event in objects.feed(line):
-                if steps and isinstance(event, dict) and event.get("kind") == "ObservationEvent":
-                    seen = (event.get("observation") or {}).get("content") or []
-                    steps.ended(event.get("tool_call_id"),
-                                "".join(c.get("text", "") for c in seen))
-                if not isinstance(event, dict) or event.get("source") != "agent":
-                    continue
-                if event.get("kind") == "ActionEvent":
-                    action = event.get("action") or {}
-                    if action.get("kind") == "FinishAction":
-                        texts.append(action.get("message", ""))
-                    else:
-                        target = action.get("command") or action.get("path") or ""
-                        if steps:
-                            steps.started(event.get("tool_call_id"),
-                                          f"{event.get('tool_name')} {target}")
-                        await progress(f"{event.get('tool_name')} {target}".strip())
-                elif event.get("kind") == "MessageEvent":
-                    content = (event.get("llm_message") or {}).get("content") or []
-                    texts.append("".join(c.get("text", "") for c in content))
-
-        try:
-            code, errors = await self.execute(
-                command, work, on_line, run_name, attach=attach,
-                env={"LLM_API_KEY": "local", "LLM_BASE_URL": MODEL_URL,
-                     "LLM_MODEL": f"openai/{MODEL}", "OPENHANDS_SUPPRESS_BANNER": "1",
-                     "PYTHONUNBUFFERED": "1"  # steps must be reported as they happen
-                     })
-        finally:
-            (self.state / f"{run_name}.txt").unlink(missing_ok=True)
-        if code or not texts:
-            raise HarnessError(errors[-600:] or "no reply")
-        return Result(texts[-1], sid[0])
+                  steering=None):
+        return await self.bridged(
+            "openhands_sdk.py", session_id, prompt, work, progress, run_name, steering,
+            attach=attach, python="/opt/uv-tools/openhands/bin/python",
+            env={"LLM_API_KEY": "local", "LLM_BASE_URL": MODEL_URL,
+                 "LLM_MODEL": f"openai/{MODEL}", "OPENHANDS_SUPPRESS_BANNER": "1",
+                 "PYTHONUNBUFFERED": "1"})
 
 
 def real_adapters(data):
