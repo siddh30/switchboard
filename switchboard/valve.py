@@ -112,6 +112,7 @@ class Valve:
         self.pending = {}  # thread_id -> action waiting to hear which project
         self.intent, self.journal = intent, journal
         self.reading = defaultdict(asyncio.Lock)  # keeps quick messages in order
+        self.reported = {}  # task id -> the outside changes last mentioned
         self.doing = {}  # thread_id -> the latest step reported
         self.files_dir = Path(files_dir or tempfile.mkdtemp())
         self.settle = 2.0  # seconds to gather messages before restarting a harness
@@ -326,6 +327,11 @@ class Valve:
                 "themselves. For coding work, never ask for a path, file contents or errors, "
                 "and do not search for their files: just end with the SUGGEST line.")
         folder, images = None, []
+        if adapter.sandboxed and not summarizing:
+            changed = await self._outside(task, progress)
+            if changed:
+                parts.append("Changed outside you (by the user or another tool). Read it, take "
+                             "it into account, and tell the user if it affects the job:\n" + changed)
         if not summarizing:
             folder, images, described = await self._attachments(thread_id, name, files)
             if described:
@@ -421,6 +427,21 @@ class Valve:
                     run.cancel()
                     await asyncio.gather(run, return_exceptions=True)
         raise RuntimeError("Too many changes in one turn. Send your request again.")
+
+    async def _outside(self, task, progress):
+        """What changed in the project since the harness last worked on it."""
+        try:
+            note, base = await self.workspaces.outside(task["id"], task["repo"], task["base"])
+        except Exception:
+            log.warning("could not check for outside changes", exc_info=True)
+            return ""
+        if base != task["base"]:
+            self.store.set_base(task["id"], base)
+        if not note or self.reported.get(task["id"]) == note:
+            return ""
+        self.reported[task["id"]] = note
+        await progress("picked up changes made outside")
+        return note
 
     async def _after_work(self, thread_id, name, progress):
         """Commit the harness's changes and run the project's tests."""
@@ -622,6 +643,8 @@ class Valve:
             summary = ""
             if name != DEFAULT:
                 summary = await self._brief(thread_id, name, progress)
+            await self._outside(task, progress)
+            task = self.store.open_task(thread_id)
             stat = await self.workspaces.commit(task["id"], task["base"])
             branch = ""
             if stat:

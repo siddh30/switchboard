@@ -9,7 +9,7 @@ LINE_LIMIT = 32 * 1024 * 1024
 
 
 def argv(name, command, work, state=None, read_only=False, network=True, env=None, ssh=None, attach=None,
-         bridge=None):
+         bridge=None, source=None):
     args = ["docker", "run", "--rm", "-i", "--name", name,
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024",
@@ -24,6 +24,8 @@ def argv(name, command, work, state=None, read_only=False, network=True, env=Non
         args += ["-e", "HOME=/tmp"]
     if bridge:
         args += ["-v", f"{bridge}:/bridge:ro"]
+    if source:
+        args += ["-v", f"{source}:/source:ro"]
     if attach:
         args += ["-v", f"{attach}:/attach:ro"]
     if ssh:

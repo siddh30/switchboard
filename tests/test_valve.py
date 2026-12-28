@@ -26,6 +26,10 @@ class Fake:
 
 class FakeSpaces:
     root = "/projects"
+    changed = ""
+
+    async def outside(self, task_id, repo, base):
+        return self.changed, base
 
     def __init__(self):
         self.published, self.stat = [], "calc.py | 2 +-"
@@ -334,6 +338,15 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.valve.message(T, "wrong folder!"))[0].urgent)
         await asyncio.wait_for(turn, 5)
         self.assertIn("do not run the stopped step again", calls[1])
+
+    async def test_outside_changes_are_told_to_the_harness_once(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        self.spaces.changed = "Merged into your folder:\nabc123 my own fix"
+        await self.valve.message(T, "carry on")
+        self.assertIn("my own fix", self.a["opencode"].prompts[-1][1])
+        await self.valve.message(T, "and again")
+        self.assertNotIn("my own fix", self.a["opencode"].prompts[-1][1])
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")

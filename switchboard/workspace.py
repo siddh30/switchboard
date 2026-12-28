@@ -87,9 +87,61 @@ class Workspaces:
                                          network=False, timeout=900)
         return code == 0, output[-1200:].strip()
 
+    async def outside(self, task_id, repo, base):
+        """Bring in what changed in your repository since the harness last looked.
+
+        Returns (what to tell the harness, the task's new base). Nothing is remembered:
+        it is worked out from the two histories every time."""
+        source, branch = self.projects / repo, self.branch(task_id)
+        script = f"""
+git add -A && {{ git diff --cached --quiet || {GIT} commit -qm 't-{task_id:03d}: agent changes'; }} || exit 1
+before=$(git rev-parse HEAD)
+base={base}
+merge() {{
+  git merge-base --is-ancestor $1 HEAD && return 0
+  {GIT} merge -q --no-edit $1 >/dev/null 2>&1 && return 0
+  echo "CONFLICT in $(git diff --name-only --diff-filter=U | tr '\\n' ' ')with your $2, not merged:"
+  git merge --abort
+  git diff --stat HEAD...$1
+  return 1
+}}
+if git fetch -q --no-tags /source {branch} 2>/dev/null; then merge $(git rev-parse FETCH_HEAD) {branch}; fi
+git fetch -q --no-tags /source HEAD || exit 1
+head=$(git rev-parse FETCH_HEAD)
+# Only if your branch moved forward; a different branch checked out is left alone.
+if git merge-base --is-ancestor $base $head && merge $head 'current branch'; then base=$head; fi
+if [ $before != $(git rev-parse HEAD) ]; then
+  echo "Merged into your folder:"
+  git log --no-merges --oneline $before..HEAD | head -20
+  git diff --stat $before HEAD | tail -20
+fi
+echo "BASE $base"
+"""
+        code, output = await sandbox.run(["sh", "-c", script], self.path(task_id),
+                                         network=False, timeout=300, source=source)
+        if code:
+            raise RuntimeError(output[-1500:])
+        lines = output.strip().splitlines()
+        base = lines.pop().removeprefix("BASE ")
+        note = "\n".join(lines)
+        dirty = await git("status", "--porcelain", cwd=source)
+        if dirty:
+            diff = await git("diff", "HEAD", cwd=source)
+            note += ("\nUncommitted edits in the user's own checkout (not in your folder):\n"
+                     f"{dirty[:600]}\n{diff[:3000]}")
+        return note.strip(), base
+
     async def publish(self, task_id, repo):
-        """Copy the task branch into your repository, without touching your checkout."""
+        """Copy the task branch into your repository, without touching your checkout.
+
+        A branch with commits of yours is never overwritten: the work goes beside it."""
         branch = self.branch(task_id)
-        await git("fetch", "-q", "--no-tags", str(self.path(task_id)),
-                  f"+{branch}:{branch}", cwd=self.projects / repo)
-        return branch
+        for name in [branch] + [f"{branch}-{n}" for n in range(2, 10)]:
+            try:
+                # No "+": git refuses anything that would drop commits.
+                await git("fetch", "-q", "--no-tags", str(self.path(task_id)),
+                          f"{branch}:{name}", cwd=self.projects / repo)
+                return name
+            except RuntimeError as error:
+                failure = error
+        raise failure

@@ -55,6 +55,9 @@ sequenceDiagram
   terminal, file, code-execution or sub-agent tools. It can pass work on, with
   your approval, but not do it.
 - **The reviewer cannot edit.** Codex gets the task folder mounted read-only.
+- **Your own changes are picked up, never overwritten.** Before a harness works,
+  new commits in the project are merged into its folder and uncommitted edits are
+  shown to it. A branch with commits of yours is left as it is.
 - **Agents never work in your checkout.** Each task has its own clone on its own
   branch, inside a container. You merge.
 - **Tests decide, not the agent.** Switchboard runs the project's test command
