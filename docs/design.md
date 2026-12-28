@@ -195,3 +195,67 @@ Rules:
 | 4 | Worktrees, tests, progress message | A bug fix arrives on its own branch |
 | 5 | Event records | A week of real use is logged |
 | 6 | Saturday review | It proposes a rule you agree with |
+
+## Adding instructions mid-task (designed, not built)
+
+Today a message sent while a harness works is queued and runs after the step.
+The goal is to have the harness read it between its own tool calls.
+
+```mermaid
+flowchart LR
+    U([You]) -->|message| V[Valve]
+    V -->|"prompt / steer / stop<br/>(JSON lines on stdin)"| B
+    subgraph C[Task container]
+        B[Bridge] <-->|harness's own interface| H[Harness loop]
+    end
+    B -->|"progress / accepted / reply<br/>(JSON lines on stdout)"| V
+```
+
+The valve speaks one small protocol. A bridge per harness translates it, so the
+valve never learns four APIs. The bridge lives as long as one turn, inside the
+task container, so the sandbox and `/stop` work as they do now.
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant V as Valve
+    participant B as Bridge
+    participant H as Harness
+    U->>V: "fix the parser"
+    V->>B: prompt
+    B->>H: start turn
+    H->>H: tool call
+    U->>V: "don't touch the tests"
+    V->>B: steer
+    B->>H: inject
+    V-->>U: added to the current step
+    H->>H: reads it before the next action
+    H-->>B: reply
+    B-->>V: reply
+    V-->>U: reply
+```
+
+| Harness | Interface | Status |
+|---|---|---|
+| OpenCode 1.19.6 | `opencode serve`, prompt with `delivery: steer` | Tried: a changed instruction was followed mid-run |
+| Codex 0.180.0 | `codex app-server`, `turn/steer` | In its protocol schema, not tried |
+| Hermes 1.0.7 | `hermes acp`, `/steer` | In its source, not tried |
+| OpenHands 1.16.0 | SDK `send_message` on a running conversation | Method exists, mid-run behaviour not tried |
+
+Rules:
+
+- **The queue stays as the fallback.** It takes a message when a harness has no
+  bridge, or the turn ends before the message is read.
+- **Only the working turn is steered.** Summaries, commits and tests are not.
+- **The server stays private.** Containers share the host network, so
+  `opencode serve` needs a random port and a password.
+- **Files** sent with a steer go to the task's folder; the message names them.
+
+Build order, each step usable on its own:
+
+1. OpenCode bridge. To confirm first: how the end of a turn shows in its event
+   stream, and whether existing sessions resume under `serve`.
+2. Codex bridge.
+3. Hermes. First confirm that `acp` mode keeps the tool restrictions; without
+   them Hermes stays on the queue.
+4. OpenHands.
