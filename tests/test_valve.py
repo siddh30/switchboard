@@ -569,6 +569,16 @@ class SharedMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(store.open_task("2"))
 
 
+class ConfirmationTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_latest_one_stays(self):
+        client = bot.Switchboard(Valve(Store(), {}, FakeSpaces()), {1}, set())
+        first, second = (mock.AsyncMock(channel=mock.Mock(id=1)) for _ in range(2))
+        await client.confirm(first, "")
+        await client.confirm(second, "")
+        first.delete_original_response.assert_awaited_once()
+        second.delete_original_response.assert_not_awaited()
+
+
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
     async def test_proposes_notes_and_applies_only_when_told(self):
         data = Path(tempfile.mkdtemp())

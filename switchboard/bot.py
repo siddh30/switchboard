@@ -235,13 +235,7 @@ class ConfirmReset(discord.ui.View):
         self.stop()
         await interaction.response.edit_message(content="Resetting...", view=None)
         problem = await self.bot.reset_thread(interaction.channel)
-        try:  # Discord stops allowing changes to it after 15 minutes
-            if problem:
-                await interaction.edit_original_response(content=problem)
-            else:  # leave nothing behind in the emptied thread
-                await interaction.delete_original_response()
-        except discord.HTTPException:
-            log.info("the reset finished too late to report")
+        await self.bot.confirm(interaction, problem)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, _):
@@ -259,6 +253,7 @@ class Switchboard(discord.Client):
         self.review = review
         self.notices = []
         self.clearing = set()  # threads being reset
+        self.confirmed = {}  # thread id -> the last reset's confirmation
         self._register()
 
     def listening(self, channel):
@@ -407,6 +402,19 @@ class Switchboard(discord.Client):
             self.clearing.discard(key)
         await self.refresh_status(thread)
         return problem
+
+    async def confirm(self, interaction, problem):
+        """Say how the reset went. Only the latest confirmation is left on screen."""
+        previous = self.confirmed.pop(interaction.channel.id, None)
+        self.confirmed[interaction.channel.id] = interaction
+        try:  # Discord stops allowing changes to a confirmation after 15 minutes
+            await interaction.edit_original_response(content=problem or (
+                "🧹 Fresh start: every harness begins a new conversation. Project, tasks, files "
+                "and branches are unchanged."))
+            if previous:
+                await previous.delete_original_response()
+        except discord.HTTPException:
+            log.info("could not update a reset confirmation")
 
     async def refresh_status(self, channel):
         """Update a status line that survived a clear. Never post a new one."""
