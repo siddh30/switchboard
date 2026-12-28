@@ -32,6 +32,18 @@ def chunks(text, size=1900):
     return [text[i:i + size] for i in range(0, len(text), size)] or ["(empty reply)"]
 
 
+def box(text):
+    """Switchboard's own words go in a box; the agents' answers are plain messages."""
+    return discord.Embed(description=text[:4096], colour=discord.Colour.blurple())
+
+
+async def boxed(channel, text, **kwargs):
+    try:
+        return await channel.send(embed=box(text), **kwargs)
+    except discord.Forbidden:  # without Embed Links, say it plainly
+        return await channel.send(text[:2000], **kwargs)
+
+
 class Progress:
     """One message, edited at most every 2 seconds, showing the latest steps."""
 
@@ -54,9 +66,9 @@ class Progress:
         self.edited = time.monotonic()
         try:
             if self.message:
-                await self.message.edit(content=self.text(state))
+                await self.message.edit(embed=box(self.text(state)))
             else:
-                self.message = await self.channel.send(self.text(state))
+                self.message = await boxed(self.channel, self.text(state))
         except discord.HTTPException:
             log.warning("could not update progress")
 
@@ -189,7 +201,7 @@ class StopNow(discord.ui.View):
             return
         self.stop()
         reply = self.bot.valve.hurry(str(interaction.channel.id))[0]
-        await interaction.response.edit_message(content=reply.text, view=None)
+        await interaction.response.edit_message(content=None, embed=box(reply.text), view=None)
 
 
 class Approve(discord.ui.View):
@@ -215,7 +227,7 @@ class Approve(discord.ui.View):
             if apply:
                 self.bot.review.apply(self.notes)
             await interaction.response.edit_message(view=None)
-            await interaction.followup.send("Routing notes updated." if apply else "Skipped.")
+            await interaction.followup.send(embed=box("Routing notes updated." if apply else "Skipped."))
 
         return callback
 
@@ -233,14 +245,14 @@ class ConfirmReset(discord.ui.View):
             await interaction.response.send_message("Not allowed.", ephemeral=True)
             return
         self.stop()
-        await interaction.response.edit_message(content="Resetting...", view=None)
+        await interaction.response.edit_message(content=None, embed=box("Resetting..."), view=None)
         problem = await self.bot.reset_thread(interaction.channel)
         await self.bot.confirm(interaction, problem)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, _):
         self.stop()
-        await interaction.response.edit_message(content="Nothing was changed.", view=None)
+        await interaction.response.edit_message(content=None, embed=box("Nothing was changed."), view=None)
 
 
 class Switchboard(discord.Client):
@@ -269,7 +281,7 @@ class Switchboard(discord.Client):
 
     async def ask(self, channel, text, kind, *data):
         """Post buttons and remember them, so they still work after a restart."""
-        message = await channel.send(text, view=self.view(kind, data))
+        message = await boxed(channel, text, view=self.view(kind, data))
         self.valve.store.keep_buttons(message.id, kind, data)
 
     def answered(self, interaction):
@@ -309,10 +321,10 @@ class Switchboard(discord.Client):
     async def send_review(self, channel):
         report, notes = await self.review.run()
         for chunk in chunks(f"**Weekly review**\n{report}"):
-            await channel.send(chunk)
+            await boxed(channel, chunk)
         if notes:
             for chunk in chunks(f"Proposed routing notes:\n{notes}"):
-                await channel.send(chunk)
+                await boxed(channel, chunk)
             await self.ask(channel, "Use these?", "review", notes)
 
     async def on_ready(self):
@@ -360,7 +372,7 @@ class Switchboard(discord.Client):
             if webhook:
                 await webhook.send(chunk, username=label, allowed_mentions=NO_PINGS, **extra)
             elif reply.speaker == BOT:
-                await channel.send(chunk)
+                await boxed(channel, chunk)
             else:
                 await channel.send(f"**{label}**  {chunk}")
         if reply.suggestion and reply.suggestion[0] in HARNESSES:
@@ -408,9 +420,9 @@ class Switchboard(discord.Client):
         previous = self.confirmed.pop(interaction.channel.id, None)
         self.confirmed[interaction.channel.id] = interaction
         try:  # Discord stops allowing changes to a confirmation after 15 minutes
-            await interaction.edit_original_response(content=problem or (
+            await interaction.edit_original_response(content=None, embed=box(problem or (
                 "🧹 Fresh start: every harness begins a new conversation. Project, tasks, files "
-                "and branches are unchanged."))
+                "and branches are unchanged.")))
             if previous:
                 await previous.delete_original_response()
         except discord.HTTPException:
@@ -427,7 +439,8 @@ class Switchboard(discord.Client):
         if not message_id:
             return
         try:
-            await channel.get_partial_message(int(message_id)).edit(content=self.status_line(key))
+            await channel.get_partial_message(int(message_id)).edit(content=None,
+                                                                   embed=box(self.status_line(key)))
         except discord.NotFound:
             self.valve.store.set_thread(key, "status_message_id", None)
         except discord.HTTPException:
@@ -440,11 +453,11 @@ class Switchboard(discord.Client):
         try:
             if message_id:
                 try:
-                    await channel.get_partial_message(int(message_id)).edit(content=text)
+                    await channel.get_partial_message(int(message_id)).edit(content=None, embed=box(text))
                     return
                 except discord.NotFound:
                     pass
-            message = await channel.send(text)
+            message = await boxed(channel, text)
             self.valve.store.set_thread(key, "status_message_id", str(message.id))
             await message.pin()
         except discord.HTTPException:
@@ -511,8 +524,8 @@ class Switchboard(discord.Client):
                     try:
                         await message.add_reaction("🛑" if reply.urgent else "👀")
                         if reply.stop_button:
-                            await message.channel.send("-# Applies after this step.",
-                                                       view=StopNow(self), delete_after=600)
+                            await boxed(message.channel, "Applies after this step.",
+                                        view=StopNow(self), delete_after=600)
                         continue
                     except discord.HTTPException:
                         pass
@@ -542,7 +555,7 @@ class Switchboard(discord.Client):
             return
         key = str(interaction.channel.id)
         self.remember(interaction.channel)
-        await interaction.response.send_message(f"`/{interaction.command.name}`")
+        await interaction.response.send_message(embed=box(f"`/{interaction.command.name}`"))
         await self.perform(interaction.channel, title, lambda p: action(key, p))
 
     def _add(self, name, description, callback):
@@ -592,17 +605,17 @@ class Switchboard(discord.Client):
         async def review(interaction: discord.Interaction):
             if interaction.user.id not in self.allowed_users or not self.review:
                 return
-            await interaction.response.send_message("Reviewing the last week...")
+            await interaction.response.send_message(embed=box("Reviewing the last week..."))
             await self.send_review(interaction.channel)
 
         async def status(interaction: discord.Interaction):
             if interaction.user.id in self.allowed_users:
-                await interaction.response.send_message(valve.status(str(interaction.channel.id)))
+                await interaction.response.send_message(embed=box(valve.status(str(interaction.channel.id))))
 
         async def stop(interaction: discord.Interaction):
             if interaction.user.id in self.allowed_users:
                 reply = valve.stop(str(interaction.channel.id))[0]
-                await interaction.response.send_message(reply.text)
+                await interaction.response.send_message(embed=box(reply.text))
 
         self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
         self._add("reset-harness", "Return to Hermes without a summary", reset_harness)

@@ -12,7 +12,7 @@ from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Resu
                                   Steering)
 from switchboard.review import Review
 from switchboard.store import Store
-from switchboard.valve import Valve, named_project
+from switchboard.valve import Reply, Valve, named_project
 
 T = "thread-1"
 
@@ -578,6 +578,16 @@ class ConfirmationTest(unittest.IsolatedAsyncioTestCase):
         await client.confirm(second, "")
         first.delete_original_response.assert_awaited_once()
         second.delete_original_response.assert_not_awaited()
+
+
+class BoxTest(unittest.IsolatedAsyncioTestCase):
+    async def test_notices_are_boxed_and_agent_answers_are_not(self):
+        client = bot.Switchboard(Valve(Store(), {"hermes": Fake("hermes")}, FakeSpaces()), {1}, set())
+        channel = mock.AsyncMock()
+        await client.post(channel, Reply("switchboard", "Transferred."))
+        self.assertEqual(channel.send.await_args.kwargs["embed"].description, "Transferred.")
+        await client.post(channel, Reply("hermes", "Hello."))
+        self.assertIn("Hello.", channel.send.await_args.args[0])
 
 
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
