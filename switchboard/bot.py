@@ -233,9 +233,13 @@ class ConfirmReset(discord.ui.View):
             await interaction.response.send_message("Not allowed.", ephemeral=True)
             return
         self.stop()
-        await interaction.response.edit_message(content="Resetting...", view=None)
-        await interaction.edit_original_response(
-            content=await self.bot.reset(interaction.channel))
+        await interaction.response.edit_message(
+            content="Resetting... deleting messages can take a while.", view=None)
+        result = await self.bot.reset(interaction.channel)
+        try:  # Discord stops allowing this edit after 15 minutes
+            await interaction.edit_original_response(content=result)
+        except discord.HTTPException:
+            log.info("the reset finished too late to report")
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, _):
@@ -252,6 +256,7 @@ class Switchboard(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.review = review
         self.notices = []
+        self.clearing = set()  # chats whose messages are being deleted
         self._register()
 
     def listening(self, channel):
@@ -356,13 +361,18 @@ class Switchboard(discord.Client):
     async def reset(self, channel):
         """Forget the conversation, then take its messages off the screen."""
         key = str(channel.id)
+        if key in self.clearing:
+            return "Already clearing this chat. Let it finish."
         if self.valve.busy(key):
             return "Still working on your last request. /stop it first. Nothing was changed."
-        reply = (await self.valve.reset_session(key))[0]
+        self.clearing.add(key)
         try:
+            reply = (await self.valve.reset_session(key))[0]
             problem = await self.clear_messages(channel)
         except discord.HTTPException as error:
             problem = f"Some messages could not be deleted: {error}"
+        finally:
+            self.clearing.discard(key)
         if self.valve.store.thread(key)["status_message_id"]:
             await self.update_status(channel)
         return f"{reply.text}\n{problem}".strip()
@@ -379,7 +389,10 @@ class Switchboard(discord.Client):
                            "the Manage Messages and Read Message History permissions.")
         async for message in channel.history(limit=None):
             if message.author == self.user and not message.pinned:
-                await message.delete()
+                try:
+                    await message.delete()
+                except discord.NotFound:
+                    pass  # already gone
         return problem
 
     async def update_status(self, channel):

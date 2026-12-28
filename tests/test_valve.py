@@ -3,6 +3,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import discord
 
 from switchboard import bot
 from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
@@ -462,6 +465,35 @@ class ResetTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(valve.active("1"), "hermes")
         self.assertEqual(store.db.execute("SELECT thread_id FROM sessions").fetchall()[0][0], "12")
         self.assertIsNotNone(store.open_task("1"))
+
+
+class DirectMessageResetTest(unittest.IsolatedAsyncioTestCase):
+    async def test_skips_messages_already_gone_and_refuses_a_second_run(self):
+        client = bot.Switchboard(Valve(Store(), {}, FakeSpaces()), {1}, set())
+        deleted, second = [], []
+
+        class Message:
+            pinned, author = False, None
+
+            def __init__(self, gone):
+                self.gone = gone
+
+            async def delete(self):
+                second.append(await client.reset(channel))
+                if self.gone:
+                    raise discord.NotFound(mock.Mock(status=404, reason="Not Found"), "gone")
+                deleted.append(self)
+
+        async def history(limit):
+            for message in (Message(True), Message(False)):
+                yield message
+
+        channel = mock.MagicMock(spec=discord.DMChannel, id=1, history=history)
+        with mock.patch.object(bot.Switchboard, "user", None):
+            result = await client.reset(channel)
+        self.assertNotIn("could not", result)
+        self.assertEqual(len(deleted), 1)
+        self.assertIn("Already clearing", second[0])
 
 
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
