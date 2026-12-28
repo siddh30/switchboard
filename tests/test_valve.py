@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import discord
+
 from switchboard import bot
 from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
                                   Steering)
@@ -510,7 +512,8 @@ class ResetThreadTest(unittest.IsolatedAsyncioTestCase):
         task = store.open_task("1")["id"]
 
         def message(pinned=False, system=False):
-            return mock.Mock(pinned=pinned, is_system=mock.Mock(return_value=system))
+            return mock.Mock(pinned=pinned, is_system=mock.Mock(return_value=system),
+                             delete=mock.AsyncMock())
 
         messages = [message(), message(pinned=True), message(system=True)]
         deleted = []
@@ -518,9 +521,23 @@ class ResetThreadTest(unittest.IsolatedAsyncioTestCase):
         async def purge(limit, check):
             deleted.extend(m for m in messages if check(m))
 
+        async def history(limit):
+            for item in messages[1:]:
+                yield item
+
+        # The status line was among the deleted messages.
+        store.set_thread("1", "status_message_id", "99")
+        status = mock.Mock(edit=mock.AsyncMock(
+            side_effect=discord.NotFound(mock.Mock(status=404, reason="Not Found"), "gone")))
+        thread = mock.Mock(id=1, purge=purge, history=history, send=mock.AsyncMock(),
+                           get_partial_message=mock.Mock(return_value=status))
         client = bot.Switchboard(valve, {1}, set())
-        self.assertIn("Fresh start", await client.reset_thread(mock.Mock(id=1, purge=purge)))
+        self.assertIn("Fresh start", await client.reset_thread(thread))
         self.assertEqual(deleted, messages[:1])
+        messages[2].delete.assert_awaited_once()
+        messages[1].delete.assert_not_awaited()
+        thread.send.assert_not_awaited()  # nothing is posted back into the emptied thread
+        self.assertIsNone(store.thread("1")["status_message_id"])
         self.assertEqual(valve.active("1"), "hermes")
         self.assertEqual((store.open_task("1")["id"], store.thread("1")["repo"]), (task, "demo"))
         self.assertEqual(store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)

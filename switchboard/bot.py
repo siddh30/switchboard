@@ -384,8 +384,14 @@ class Switchboard(discord.Client):
         self.clearing.add(key)
         try:
             reply = (await self.valve.reset_thread(key))[0]
-            # Pins and Discord's own notices stay.
             await thread.purge(limit=None, check=lambda m: not m.pinned and not m.is_system())
+            # Discord's own notices can't go in bulk, and some can't be deleted at all.
+            async for message in thread.history(limit=None):
+                if message.is_system() and not message.pinned:
+                    try:
+                        await message.delete()
+                    except discord.HTTPException:
+                        pass
             problem = ""
         except discord.Forbidden:
             problem = ("I need Manage Messages and Read Message History to delete the messages. "
@@ -394,9 +400,21 @@ class Switchboard(discord.Client):
             problem = f"Some messages could not be deleted: {error}"
         finally:
             self.clearing.discard(key)
-        if self.valve.store.thread(key)["status_message_id"]:
-            await self.update_status(thread)
+        await self.refresh_status(thread)
         return f"{reply.text}\n{problem}".strip()
+
+    async def refresh_status(self, channel):
+        """Update a status line that survived a clear. Never post a new one."""
+        key = str(channel.id)
+        message_id = self.valve.store.thread(key)["status_message_id"]
+        if not message_id:
+            return
+        try:
+            await channel.get_partial_message(int(message_id)).edit(content=self.valve.status(key))
+        except discord.NotFound:
+            self.valve.store.set_thread(key, "status_message_id", None)
+        except discord.HTTPException:
+            log.info("could not update the status message")
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
