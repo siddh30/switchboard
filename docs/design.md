@@ -178,10 +178,10 @@ Rules:
 | 5 | Event records | A week of real use is logged |
 | 6 | Saturday review | It proposes a rule you agree with |
 
-## Adding instructions mid-task (designed, not built)
+## Adding instructions mid-task (built for OpenCode)
 
-Today a message sent while a harness works is queued and runs after the step.
-The goal is to have the harness read it between its own tool calls.
+OpenCode reads a message sent while it works, between its own tool calls. The
+other harnesses still get it from the queue, after the step.
 
 ```mermaid
 sequenceDiagram
@@ -209,7 +209,7 @@ task container, so the sandbox and `/stop` work as they do now.
 
 | Harness | Interface | Status |
 |---|---|---|
-| OpenCode 1.19.6 | `opencode serve`, prompt with `delivery: steer` | Tried: a changed instruction was followed mid-run |
+| OpenCode 1.19.6 | `opencode serve`, `prompt_async` during a turn | Built |
 | Codex 0.180.0 | `codex app-server`, `turn/steer` | In its protocol schema, not tried |
 | Hermes 1.0.7 | `hermes acp`, `/steer` | In its source, not tried |
 | OpenHands 1.16.0 | SDK `send_message` on a running conversation | Method exists, mid-run behaviour not tried |
@@ -225,8 +225,7 @@ Rules:
 
 Build order, each step usable on its own:
 
-1. OpenCode bridge. To confirm first: how the end of a turn shows in its event
-   stream, and whether existing sessions resume under `serve`.
+1. OpenCode bridge. Done: `switchboard/bridges/opencode.py`.
 2. Codex bridge.
 3. Hermes. First confirm that `acp` mode keeps the tool restrictions; without
    them Hermes stays on the queue.

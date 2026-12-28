@@ -252,7 +252,7 @@ class Switchboard(discord.Client):
                 await self.post(message.channel, Reply(BOT, f"⚠️ Couldn't read that file: {error}"))
                 return
         if self.valve.busy(key):
-            for reply in self.valve.queue(key, text, files):
+            for reply in await self.valve.message(key, text, files=files):
                 await self.post(message.channel, reply)
         else:
             title = f"{self.valve.label(self.valve.active(key))} working"

@@ -20,6 +20,25 @@ HERMES_TOOLSETS = os.getenv("SWITCHBOARD_HERMES_TOOLSETS",
                             "web,browser,vision,image_gen,skills,todo,memory,session_search")
 
 
+BRIDGES = Path(__file__).parent / "bridges"
+
+
+class Steering:
+    """Instructions for a turn that is already running."""
+
+    def __init__(self):
+        self.inbox, self.waiting, self.count = asyncio.Queue(), {}, 0
+
+    def add(self, text, images=()):
+        self.count += 1
+        item = {"type": "steer", "id": self.count, "text": text, "images": list(images)}
+        self.waiting[self.count] = item  # until the harness acknowledges it
+        self.inbox.put_nowait(item)
+
+    def unread(self):
+        return [item["text"] for item in self.waiting.values()]
+
+
 class HarnessError(Exception):
     pass
 
@@ -38,20 +57,31 @@ def model_up():
         return False
 
 
-async def stream(args, stdin, on_line, timeout, on_stop):
-    """Feed stdout to on_line. Kills the run on timeout or cancel."""
+async def stream(args, stdin, on_line, timeout, on_stop, inbox=None):
+    """Feed stdout to on_line. Kills the run on timeout or cancel.
+
+    With an inbox, stdin stays open and each item is sent as a JSON line."""
     process = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, limit=sandbox.LINE_LIMIT, start_new_session=True)
 
+    async def feed():
+        while not process.stdin.is_closing():
+            item = await inbox.get()
+            process.stdin.write((json.dumps(item) + "\n").encode())
+
     async def pump():
         if stdin:
             process.stdin.write(stdin.encode())
-        process.stdin.close()
+        feeder = asyncio.create_task(feed()) if inbox else None
+        if not feeder:
+            process.stdin.close()
         errors = asyncio.create_task(process.stderr.read())
         async for line in process.stdout:
             await on_line(line.decode(errors="replace"))
         await process.wait()
+        if feeder:
+            feeder.cancel()
         return (await errors).decode(errors="replace")
 
     try:
@@ -130,8 +160,8 @@ class Sandboxed:
         return await process.wait() == 0 and await asyncio.to_thread(model_up)
 
     async def execute(self, command, work, on_line, run_name, env=None, stdin=None,
-                      attach=None):
-        args = sandbox.argv(run_name, command, work, state=self.state,
+                      attach=None, bridge=None, inbox=None):
+        args = sandbox.argv(run_name, command, work, state=self.state, bridge=bridge,
                             read_only=self.read_only, env=env, ssh=self.ssh,
                             attach=attach)
 
@@ -139,11 +169,12 @@ class Sandboxed:
             await sandbox.kill(run_name)
             process.kill()
 
-        return await stream(args, stdin, on_line, TURN_TIMEOUT, stop)
+        return await stream(args, stdin, on_line, TURN_TIMEOUT, stop, inbox)
 
 
 class OpenCode(Sandboxed):
     name, label, may_use_ssh = "opencode", "OpenCode", True
+    steers = True  # takes instructions mid-turn
 
     def configure(self):
         config = {
@@ -156,40 +187,44 @@ class OpenCode(Sandboxed):
                                    "attachment": True,
                                    "modalities": {"input": ["text", "image"], "output": ["text"]},
                                    "limit": {"context": 200000, "output": 16000}}}}},
+            # Nobody is there to answer a prompt; the container is the boundary.
+            "permission": {"*": "allow", "question": "deny"},
         }
         (self.state / "opencode.json").write_text(json.dumps(config, indent=1))
 
     async def run(self, session_id, prompt, work, progress, run_name, images=(),
-                  attach=None):
-        command = ["opencode", "run", "--format", "json", "--auto"]
-        if session_id:
-            command += ["--session", session_id]
-        for image in images:
-            command += ["--file", f"/attach/{image.name}"]
-        texts, errors_seen, sid = [], [], [session_id]
+                  attach=None, steering=None):
+        """Through a bridge, so instructions can be added while it works."""
+        steering = steering or Steering()
+        final, errors_seen, sid = [], [], [session_id]
 
         async def on_line(line):
             try:
                 event = json.loads(line)
-            except ValueError:
+                kind = event["type"]
+            except (ValueError, KeyError, TypeError):
                 return
-            sid[0] = event.get("sessionID") or sid[0]
-            part = event.get("part", {})
-            if event.get("type") == "text":
-                texts.append(part.get("text", ""))
-            elif event.get("type") == "tool_use":
-                detail = part.get("state", {}).get("input", {})
-                target = detail.get("filePath") or detail.get("command") or ""
-                await progress(f"{part.get('tool')} {target}".strip())
-            elif event.get("type") == "error":
-                errors_seen.append(json.dumps(event.get("error"))[:600])
+            if kind == "session":
+                sid[0] = event["id"]
+            elif kind == "progress":
+                await progress(event["text"])
+            elif kind == "steered":
+                steering.waiting.pop(event["id"], None)
+                await progress("read your new instruction")
+            elif kind == "reply":
+                final.append(event["text"])
+            elif kind == "error":
+                errors_seen.append(event["text"])
 
+        first = {"type": "prompt", "text": prompt, "session": session_id,
+                 "images": [f"/attach/{image.name}" for image in images]}
         code, errors = await self.execute(
-            command, work, on_line, run_name, stdin=prompt, attach=attach,
+            ["python3", "-u", "/bridge/opencode.py"], work, on_line, run_name,
+            stdin=json.dumps(first) + "\n", attach=attach, bridge=BRIDGES, inbox=steering.inbox,
             env={"OPENCODE_CONFIG": "/state/opencode.json"})
-        if code or errors_seen or not texts:
+        if code or errors_seen or not final:
             raise HarnessError("; ".join(errors_seen) or errors[-600:] or "no reply")
-        return Result(texts[-1], sid[0])
+        return Result(final[-1], sid[0])
 
 
 class Codex(Sandboxed):

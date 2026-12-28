@@ -8,7 +8,8 @@ IMAGE = os.getenv("SWITCHBOARD_IMAGE", "switchboard-sandbox")
 LINE_LIMIT = 32 * 1024 * 1024
 
 
-def argv(name, command, work, state=None, read_only=False, network=True, env=None, ssh=None, attach=None):
+def argv(name, command, work, state=None, read_only=False, network=True, env=None, ssh=None, attach=None,
+         bridge=None):
     args = ["docker", "run", "--rm", "-i", "--name", name,
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024",
@@ -21,6 +22,8 @@ def argv(name, command, work, state=None, read_only=False, network=True, env=Non
         args += ["-v", f"{state}:/state", "-e", "HOME=/state"]
     else:
         args += ["-e", "HOME=/tmp"]
+    if bridge:
+        args += ["-v", f"{bridge}:/bridge:ro"]
     if attach:
         args += ["-v", f"{attach}:/attach:ro"]
     if ssh:

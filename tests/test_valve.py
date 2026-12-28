@@ -255,6 +255,28 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         release.set()
         self.assertEqual((await first)[-1].then, "make it in May")
 
+    async def test_a_steerable_harness_gets_instructions_while_it_works(self):
+        release, adapter = asyncio.Event(), self.a["opencode"]
+        normal, seen = adapter.run, []
+        adapter.steers = True
+
+        async def slow(*args, steering=None, **files):
+            await release.wait()
+            seen.extend(steering.unread())
+            steering.waiting.pop(1)  # it read the first, the second came too late
+            return await normal(*args, **files)
+
+        adapter.run = slow
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        turn = asyncio.ensure_future(self.valve.message(T, "fix it"))
+        await asyncio.sleep(0.01)
+        self.assertIn("Sent to", (await self.valve.message(T, "not the tests"))[0].text)
+        await self.valve.message(T, "and add docs")
+        release.set()
+        self.assertEqual((await turn)[-1].then, "and add docs")
+        self.assertEqual(seen, ["not the tests", "and add docs"])
+
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
 
