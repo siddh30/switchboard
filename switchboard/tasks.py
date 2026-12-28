@@ -40,13 +40,13 @@ class Tasks:
             self._park(thread_id)
             self.store.set_thread(thread_id, "repo", repo)
 
-    async def _ensure_task(self, thread_id, text=None):
+    async def _ensure_task(self, thread_id, text=None, anywhere=False):
         """The thread's task folder. A project named in the request wins."""
         names = self.workspaces.names()
         repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
                 or (names[0] if len(names) == 1 else None))
-        if not repo and "scratch" in names and re.search(r"(~|/home/\w+|/Users/\w+)/", text or ""):
-            repo = "scratch"  # work on a path outside the projects
+        if not repo and anywhere and "scratch" in names:
+            repo = "scratch"  # it can reach any path, so it only needs somewhere to start
         if not repo:
             raise NeedProject()
         self._use(thread_id, repo)
@@ -174,3 +174,7 @@ class Tasks:
             return [self._notice(f"📁 Project: {name}" + (f" · tests: {test}" if test else ""))]
 
         return await self._guard(thread_id, work)
+
+    def _anywhere(self, name):
+        """OpenCode with SSH is not tied to a project."""
+        return name == "opencode" and bool(getattr(self.adapters[name], "ssh", None))
