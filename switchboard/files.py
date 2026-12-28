@@ -79,6 +79,8 @@ def describe(new, where, can_read):
         else:
             pages = (" For charts or layout, turn pages into images with `pdftoppm`."
                      if kind == ".pdf" else "")
-            parts.append(f"{where(source)} is long ({len(text):,} characters). Read it in "
-                         f"parts until you have what you need.{pages}")
+            parts.append(f"{where(source)} is long ({len(text):,} characters). Search it "
+                         f"first (grep or your search tool), then read around the matches in parts "
+                         f"of under 300 lines; bigger reads get cut off. Open it before answering, "
+                         f"and if you can't find something say so; never guess.{pages}")
     return images, "\n".join(parts)

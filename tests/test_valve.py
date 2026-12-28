@@ -237,7 +237,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.transfer(T, "opencode")
         await self.valve.message(T, "read this", files=[big])
         prompt = self.a["opencode"].prompts[-1][1]
-        self.assertIn("Read it in parts", prompt)
+        self.assertIn("Search it first", prompt)
         self.assertLess(len(prompt), 5_000)
 
     def test_spoken_project_names_match(self):

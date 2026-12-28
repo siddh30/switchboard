@@ -57,8 +57,9 @@ INSTRUCTIONS = {
         "invent a task the user did not ask for."),
     "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
                 "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop.",
-    "codex": "You are the reviewer. /work is read-only: report findings with file and "
-             "line, do not try to edit. Compare against commit {base}.",
+    "codex": "You are the reviewer. /work is read-only: do not try to edit. When asked for a "
+             "review, report findings with file and line, comparing against commit {base}. "
+             "Answer other questions directly without reviewing anything.",
     "openhands": "You handle long multi-step tasks. Work only in /work, a git clone on the "
                  "task branch. Switchboard commits for you; do not commit or push.",
 }
