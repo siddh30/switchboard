@@ -104,7 +104,7 @@ def named_project(text, names):
 
 class Valve:
     def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None, files_dir=None,
-                 intent=chat, journal=None):
+                 intent=chat, journal=None, routing=None):
         self.store, self.adapters, self.workspaces = store, adapters, workspaces
         self.tests = tests or {}  # repo name -> test command
         self.environment = environment  # path to a note about your setup
@@ -113,6 +113,7 @@ class Valve:
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.pending = {}  # thread_id -> action waiting to hear which project
         self.intent, self.journal = intent, journal
+        self.routing = routing  # notes from the weekly review that you approved
         self.reading = defaultdict(asyncio.Lock)  # keeps quick messages in order
         self.reported = {}  # task id -> the outside changes last mentioned
         self.doing = {}  # thread_id -> the latest step reported
@@ -190,6 +191,11 @@ class Valve:
             with open(self.journal, "a") as journal:
                 journal.write(json.dumps({"at": int(time.time()), **entry}) + "\n")
 
+    def _notes(self):
+        if self.routing and self.routing.is_file():
+            return "\nRouting notes the user approved:\n" + self.routing.read_text().strip()[:2000]
+        return ""
+
     async def _read(self, thread_id, text, running):
         current = self.store.open_task(thread_id)
         if running:
@@ -200,7 +206,7 @@ class Valve:
         earlier = "; ".join(f"t-{t['id']:03d} {t['title'] or t['repo']}"
                             for t in self.store.tasks(thread_id, 8)
                             if not current or t["id"] != current["id"])
-        context = f"{state}\nEarlier tasks: {earlier or 'none'}."
+        context = f"{state}\nEarlier tasks: {earlier or 'none'}.{self._notes()}"
         async with self.reading[thread_id]:
             label = await self.intent(context, text)
         self.log(thread=thread_id, context=context, text=text, label=label)
@@ -307,7 +313,8 @@ class Valve:
             self.doing[thread_id] = line
             await report(line)
         if session_id is None:
-            parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
+            parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD")
+                         + (self._notes() if name == DEFAULT else ""))
             if name != DEFAULT:
                 parts.append(ASK_HERMES)
             if self.environment and self.environment.is_file():
@@ -459,6 +466,7 @@ class Valve:
         if command:
             await progress("running tests")
             passed, output = await self.workspaces.test(task["id"], command)
+            self.log(thread=thread_id, event="tests", harness=name, passed=passed)
             lines.append("✅ Tests passed." if passed else
                          f"❌ Tests failed:\n```\n{output[-900:]}\n```")
             if not passed:
@@ -524,6 +532,8 @@ class Valve:
                 reply = CHECK_HERMES.sub("", reply).strip() or (
                     "I don't see that in this task. Do you want me to route back to Hermes to "
                     "check for it?")
+            if suggestion:
+                self.log(thread=thread_id, event="offered", to=suggestion[0], text=suggestion[1])
             replies = [Reply(name, reply, suggestion, route_back=route_back)]
             return replies + await self._after_work(thread_id, name, progress)
 
@@ -603,6 +613,8 @@ class Valve:
             if self.active(thread_id) == target and not fresh:
                 return [self._notice(f"You're already with {self.label(target)}.")]
             brief = await self._open(thread_id, target, fresh, progress, task_text)
+            self.log(thread=thread_id, event="transfer", to=target, fresh=fresh,
+                     suggested=bool(task_text))
             task = self.store.open_task(thread_id)
             mode = "fresh session" if fresh else "with context" if brief else "no context yet"
             text = (f"🔀 Transferred to {self.label(target)} ({mode}) · {task['repo']} · "
@@ -628,6 +640,7 @@ class Valve:
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}.")
             await self._ensure_task(thread_id, task_text)
+            self.log(thread=thread_id, event="delegate", to=target, text=task_text)
             text = await self._turn(thread_id, target, task_text, progress)
             after = await self._after_work(thread_id, target, progress)
             report = f"{self.label(target)} was asked: {task_text}\nIt reported:\n{text}"
@@ -658,6 +671,8 @@ class Valve:
             self.store.add_note(thread_id, DEFAULT,
                                 f"Task {label} completed. {where}\n{summary}\n{stat}")
             self.store.close_task(task["id"], "done", summary)
+            self.log(thread=thread_id, event="completed", harness=name, task=label,
+                     title=task["title"], changed=bool(stat))
             attachments.discard(self.files_dir / label)
             attachments.discard(self.shelf(thread_id, DEFAULT))
             self.store.set_thread(thread_id, "active", DEFAULT)
@@ -713,6 +728,7 @@ class Valve:
 
     async def reset_harness(self, thread_id):
         async def work():
+            self.log(thread=thread_id, event="reset", left=self.active(thread_id))
             self.store.set_thread(thread_id, "active", DEFAULT)
             return [self._notice("↩️ Back with Hermes. No summary sent; your work is kept.")]
 

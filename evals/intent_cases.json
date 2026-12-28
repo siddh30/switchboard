@@ -1,0 +1,22 @@
+[
+{"running": false, "text": "How do I resume a task in Celery?", "label": "CHAT"},
+{"running": false, "text": "What did you review in the demo yesterday?", "label": "CHAT"},
+{"running": false, "text": "Can you continue task scheduling research for me?", "label": "CHAT"},
+{"running": false, "text": "let's get back to that thing with the failing tests from earlier", "label": "RESUME"},
+{"running": false, "text": "can we go back to the licence work", "label": "RESUME"},
+{"running": false, "text": "the demo's add function is giving wrong numbers, sort it out", "label": "CODE"},
+{"running": false, "text": "the readme in demo needs rewriting, do it", "label": "CODE"},
+{"running": false, "text": "have someone check my last change for bugs", "label": "REVIEW"},
+{"running": false, "text": "why do tests fail randomly sometimes?", "label": "CHAT"},
+{"running": false, "text": "plan my week around the interviews", "label": "CHAT"},
+{"running": true, "text": "stop using print statements, use logging", "label": "ADD"},
+{"running": true, "text": "hang on, that's the wrong server, don't run that", "label": "INTERRUPT"},
+{"running": true, "text": "whoa no, kill it", "label": "INTERRUPT"},
+{"running": true, "text": "oh and add a docstring too", "label": "ADD"},
+{"running": true, "text": "cancel the second item from the list, keep the rest", "label": "ADD"},
+{"running": true, "text": "wait, you're about to delete the wrong folder", "label": "INTERRUPT"},
+{"running": true, "text": "when you're done, stop and show me", "label": "ADD"},
+{"running": true, "text": "that will wipe my data, don't", "label": "INTERRUPT"},
+{"running": true, "text": "skip the last step", "label": "ADD"},
+{"running": true, "text": "no no, not that directory!", "label": "INTERRUPT"}
+]

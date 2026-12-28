@@ -6,6 +6,7 @@ from pathlib import Path
 
 from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
                                   Steering)
+from switchboard.review import Review
 from switchboard.store import Store
 from switchboard.valve import Valve, named_project
 
@@ -377,6 +378,24 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.a["hermes"].run = boom
         with self.assertLogs("switchboard.valve"):
             self.assertIn("model down", (await self.valve.message(T, "hi"))[0].text)
+
+
+class ReviewTest(unittest.IsolatedAsyncioTestCase):
+    async def test_proposes_notes_and_applies_only_when_told(self):
+        data = Path(tempfile.mkdtemp())
+        (data / "intent.jsonl").write_text(
+            json.dumps({"at": 9e9, "outcome": "declined offer", "to": "codex"}) + "\n")
+
+        async def ask(text):
+            self.assertIn("declined offer", text)
+            return "REPORT:\n- one offer declined\nNOTES:\n- reviews only when asked"
+
+        review = Review(data, ask)
+        report, notes = await review.run()
+        self.assertEqual((report, notes), ("- one offer declined", "- reviews only when asked"))
+        self.assertFalse(review.notes.exists())
+        review.apply(notes)
+        self.assertIn("only when asked", review.notes.read_text())
 
 
 class BridgeTest(unittest.IsolatedAsyncioTestCase):

@@ -93,10 +93,17 @@ sequenceDiagram
 | `/reset-session` | Forget the open harness's conversation; files stay |
 | `/new-task` | New branch and session in the same harness |
 | `/status`, `/stop` | Show who is open; cancel the running turn |
+| `/review` | Review the last week now; also sent to you on Saturdays |
 
 When Hermes thinks work belongs elsewhere it offers buttons: transfer, transfer
 fresh, delegate (it runs and you stay with Hermes), or stay. @mention the bot to
 call it into a thread; after that it answers there without a mention.
+
+## Checking it works
+
+`uv run python -m unittest` tests the routing with stand-ins.
+`uv run python -m evals.run` runs each harness against your real model in
+throwaway folders. Run it after upgrading a harness, the model or vLLM.
 
 ## Setup
 

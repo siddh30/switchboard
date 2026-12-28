@@ -170,6 +170,23 @@ The bridges are in `switchboard/bridges/` and share one protocol of JSON lines.
 
 An urgent message, or Stop now, cuts the step short.
 
+## Weekly review
+
+```mermaid
+flowchart TD
+    A[Saturday, or /review] --> B[Read the week: offers, transfers, resets, tests, your button presses]
+    B --> C[The model writes a report and proposed routing notes]
+    C --> D{You press Apply?}
+    D -->|yes| E[Hermes and the intent check use the notes]
+    D -->|no| F[Nothing changes]
+```
+
+## Evals
+
+`evals/run.py` checks each harness on the real model: it does its job, keeps a
+conversation, and adapts to a message sent mid-task. It also scores intent
+reading on the cases in `evals/intent_cases.json`.
+
 ## Attachments
 
 Files belong to the task and are deleted when it completes. Short documents go

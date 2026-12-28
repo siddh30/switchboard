@@ -11,8 +11,10 @@ from pathlib import Path
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 from .config import build_valve
+from .review import Review
 from .valve import BOT, DEFAULT, Reply
 
 log = logging.getLogger(__name__)
@@ -91,7 +93,10 @@ class Offer(discord.ui.View):
             if action == "delegate":
                 await self.bot.perform(interaction.channel, f"{HARNESSES[self.harness]} working",
                                        lambda p: valve.delegate(key, self.harness, self.task_text, p))
-            elif action != "stay":
+            elif action == "stay":
+                valve.log(thread=key, outcome="declined offer", to=self.harness,
+                          text=self.task_text)
+            else:
                 await self.bot.perform(
                     interaction.channel, "Transferring",
                     lambda p: valve.transfer(key, self.harness, action == "fresh",
@@ -182,13 +187,40 @@ class StopNow(discord.ui.View):
         await interaction.response.edit_message(content=reply.text, view=None)
 
 
+class Approve(discord.ui.View):
+    """The review proposes routing notes. They apply only if you say so."""
+
+    def __init__(self, bot, notes):
+        super().__init__(timeout=7 * 86400)
+        self.bot, self.notes = bot, notes
+        for text, style, apply in (("Apply notes", discord.ButtonStyle.primary, True),
+                                   ("Skip", discord.ButtonStyle.secondary, False)):
+            button = discord.ui.Button(label=text, style=style)
+            button.callback = self.choose(apply)
+            self.add_item(button)
+
+    def choose(self, apply):
+        async def callback(interaction):
+            if interaction.user.id not in self.bot.allowed_users:
+                await interaction.response.send_message("Not allowed.", ephemeral=True)
+                return
+            self.stop()
+            if apply:
+                self.bot.review.apply(self.notes)
+            await interaction.response.edit_message(view=None)
+            await interaction.followup.send("Routing notes updated." if apply else "Skipped.")
+
+        return callback
+
+
 class Switchboard(discord.Client):
-    def __init__(self, valve, users, channels):
+    def __init__(self, valve, users, channels, review=None):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=NO_PINGS)
         self.valve, self.allowed_users, self.allowed_channels = valve, users, channels
         self.tree = app_commands.CommandTree(self)
+        self.review = review
         self._register()
 
     def listening(self, channel):
@@ -201,6 +233,35 @@ class Switchboard(discord.Client):
     async def setup_hook(self):
         # Global commands, so they also work in DMs. This replaces the app's earlier set.
         await self.tree.sync()
+        if self.review:
+            self.saturday.start()
+
+    @tasks.loop(hours=1)
+    async def saturday(self):
+        """From 10:00 on Saturday, once, to you in a DM."""
+        now = time.localtime()
+        if now.tm_wday != 5 or now.tm_hour < 10 or self.review.done_today():
+            return
+        try:
+            for user_id in self.allowed_users:
+                user = await self.fetch_user(user_id)
+                await self.send_review(await user.create_dm())
+                break  # one review, to one person
+        except Exception:
+            log.exception("weekly review failed")
+
+    @saturday.before_loop
+    async def before_saturday(self):
+        await self.wait_until_ready()
+
+    async def send_review(self, channel):
+        report, notes = await self.review.run()
+        for chunk in chunks(f"**Weekly review**\n{report}"):
+            await channel.send(chunk)
+        if notes:
+            for chunk in chunks(f"Proposed routing notes:\n{notes}"):
+                await channel.send(chunk)
+            await channel.send("Use these?", view=Approve(self, notes))
 
     async def on_ready(self):
         log.info("connected as %s", self.user)
@@ -379,6 +440,12 @@ class Switchboard(discord.Client):
             await self.command(interaction, "Project",
                                lambda key, p: valve.choose_repo(key, name or None, new))
 
+        async def review(interaction: discord.Interaction):
+            if interaction.user.id not in self.allowed_users or not self.review:
+                return
+            await interaction.response.send_message("Reviewing the last week...")
+            await self.send_review(interaction.channel)
+
         async def status(interaction: discord.Interaction):
             if interaction.user.id in self.allowed_users:
                 await interaction.response.send_message(valve.status(str(interaction.channel.id)))
@@ -394,6 +461,7 @@ class Switchboard(discord.Client):
         self._add("new-task", "Start a new task in this harness", new_task)
         self._add("resume", "Pick an earlier task back up (no number lists them)", resume)
         self._add("repo", "Choose or create the project for this thread", repo)
+        self._add("review", "Review the last week and propose routing notes", review)
         self._add("status", "Show which harness is open", status)
         self._add("stop", "Cancel what is running here", stop)
 
@@ -415,7 +483,9 @@ def main():
     users = ids(os.getenv("ALLOWED_USER_IDS", ""))
     if not token or not users:
         raise SystemExit("Set DISCORD_TOKEN and ALLOWED_USER_IDS in .env")
-    Switchboard(valve, users, ids(os.getenv("ALLOWED_CHANNEL_IDS", ""))).run(
+    review = Review(Path(os.getenv("SWITCHBOARD_DATA",
+                                   "~/.local/share/switchboard")).expanduser())
+    Switchboard(valve, users, ids(os.getenv("ALLOWED_CHANNEL_IDS", "")), review).run(
         token, log_handler=None)
 
 
