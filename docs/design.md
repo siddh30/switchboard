@@ -183,6 +183,13 @@ stopped at startup.
 Dependencies the project declares are installed into the task folder first, with
 network. The tests then run without it.
 
+## Remembering past tasks
+
+The database keeps each task's title, latest requests, summary and saved
+session. Nothing is loaded into a conversation until you ask about past work:
+the model reads the intent, searches the records by meaning, and offers the
+matching task to pick up, or gives Hermes the records to answer from.
+
 ## Weekly review
 
 ```mermaid

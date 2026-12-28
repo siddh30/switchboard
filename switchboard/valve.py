@@ -30,11 +30,17 @@ async def chat(context, text):
     return "CHAT"
 
 
+async def no_recall(records, text):
+    """Without a model to ask, fall back to the most recent tasks."""
+    return None
+
+
 class Valve(MidTurn, Turns, Tasks):
     """Which harness is open, and every way of changing it."""
 
     def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None, files_dir=None,
-                 intent=chat, journal=None, routing=None):
+                 intent=chat, journal=None, routing=None,
+                 recall=no_recall):
         self.store, self.adapters, self.workspaces = store, adapters, workspaces
         self.tests = tests or {}  # repo name -> test command
         self.environment = environment  # path to a note about your setup
@@ -43,6 +49,7 @@ class Valve(MidTurn, Turns, Tasks):
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.intent, self.journal = intent, journal
         self.routing = routing  # notes from the weekly review that you approved
+        self.recall = recall  # which earlier tasks a message is about
         self.reading = defaultdict(asyncio.Lock)  # keeps quick messages in order
         self.reported = {}  # task id -> the outside changes last mentioned
         self.doing = {}  # thread_id -> the latest step reported
@@ -187,10 +194,20 @@ class Valve(MidTurn, Turns, Tasks):
         label = await self._read(thread_id, text, running=False) if read else "CHAT"
         if self.busy(thread_id):  # something started while we were reading
             return self.queue(thread_id, text, files)
-        if label == "RESUME" and self.active(thread_id) == DEFAULT and not files:
-            choices = self._choices(thread_id, text)
-            if choices:  # a harness checks its own items itself, so only Hermes offers these
-                return [Reply(BOT, "Pick an earlier task back up?", tasks=choices, original=text)]
+        # Past work is looked up only when asked for. A harness checks its own items itself.
+        if label in ("RESUME", "PAST") and self.active(thread_id) == DEFAULT and not files:
+            records = self._task_records(thread_id)
+            found = await self.recall(records, text) if records else []
+            if label == "RESUME":
+                choices = self._choices(thread_id, text, found)
+                if choices:
+                    return [Reply(BOT, "Pick an earlier task back up?", tasks=choices,
+                                  original=text)]
+            matched = self._task_records(thread_id, found) if found else records
+            self.store.add_note(thread_id, DEFAULT, (
+                "The task records that match the question:\n" if found else
+                "No record clearly matches. All task records:\n") + (matched or "none yet")
+                + "\nThe user picks one up by saying 'pick up t-<number>'.")
 
         async def work():
             name, request = self.active(thread_id), text

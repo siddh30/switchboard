@@ -24,5 +24,5 @@ def build_valve():
         Store(str(data / "switchboard.db")), real_adapters(data),
         Workspaces(os.getenv("SWITCHBOARD_PROJECTS", "~/projects/switchboard"), data), tests,
         environment=data / "environment.md", files_dir=data / "files",
-        intent=intent.read, journal=data / "intent.jsonl",
+        intent=intent.read, recall=intent.match, journal=data / "intent.jsonl",
         routing=data / "routing.md")

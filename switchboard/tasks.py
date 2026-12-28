@@ -26,11 +26,14 @@ class Tasks:
     """Everything that changes which task or project a thread is on."""
 
     # --- actions ---
-    def _choices(self, thread_id, text):
-        """Up to three tasks to offer, any you named first."""
+    def _choices(self, thread_id, text, found=None):
+        """Up to three tasks to offer: those that matched, or else the latest."""
         current = self.store.open_task(thread_id)
-        tasks = [t for t in self.store.tasks(thread_id, 20)
+        tasks = [t for t in self.store.tasks(thread_id, 100)
                  if not current or t["id"] != current["id"]]
+        if found is not None:
+            order = {number: place for place, number in enumerate(found)}
+            tasks = sorted((t for t in tasks if t["id"] in order), key=lambda t: order[t["id"]])
         named = {int(n) for n in re.findall(r"\bt-0*(\d+)\b", text, re.IGNORECASE)}
         tasks.sort(key=lambda t: t["id"] not in named)
         return [(t["id"], f"t-{t['id']:03d} · {t['title'] or t['repo']}"[:80]) for t in tasks[:3]]
