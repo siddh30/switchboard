@@ -1,4 +1,4 @@
-# Switchboard
+# Switchboard (Multi-harness for Coding Tasks)
 
 **One chat, several coding agents, one local model. You choose who is listening.**
 
