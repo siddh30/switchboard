@@ -74,6 +74,21 @@ class Store:
     def set_base(self, task_id, base):
         self.db.execute("UPDATE tasks SET base=? WHERE id=?", (base, task_id))
 
+    def task(self, thread_id, task_id):
+        return self._row("SELECT * FROM tasks WHERE thread_id=? AND id=?", thread_id, task_id)
+
+    def tasks(self, thread_id, limit=10):
+        return self.db.execute("SELECT * FROM tasks WHERE thread_id=? AND base IS NOT NULL "
+                               "ORDER BY id DESC LIMIT ?", (thread_id, limit)).fetchall()
+
+    def reopen(self, task_id):
+        self.db.execute("UPDATE tasks SET state='open' WHERE id=?", (task_id,))
+
+    def last_harness(self, key):
+        row = self._row("SELECT harness FROM sessions WHERE thread_id=? "
+                        "ORDER BY rowid DESC LIMIT 1", key)
+        return row[0] if row else None
+
     def close_task(self, task_id, state, summary=None):
         self.db.execute("UPDATE tasks SET state=?, summary=? WHERE id=?", (state, summary, task_id))
 

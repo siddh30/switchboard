@@ -123,14 +123,14 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.message(T, "fix")
         await self.valve.reset_harness(T)
         self.assertIsNotNone(self.store.open_task(T))
-        self.assertIsNotNone(self.store.session(T, "opencode"))
+        self.assertIsNotNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
 
     async def test_reset_session_forgets_only_the_open_harness(self):
         await self.valve.message(T, "hi")
         await self.code()
         await self.valve.message(T, "fix")
         await self.valve.reset_session(T)
-        self.assertIsNone(self.store.session(T, "opencode"))
+        self.assertIsNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
         self.assertIsNotNone(self.store.session(T, "hermes"))
         self.assertEqual(self.valve.active(T), "opencode")
 
@@ -164,8 +164,22 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.message(T, "hello")
         await self.valve.transfer(T, "opencode")
         await self.valve.task_complete(T)
-        self.assertIsNone(self.valve.store.session(T, "hermes"))
         self.assertIsNone(self.valve.store.thread(T)["repo"])
+
+    async def test_each_task_keeps_its_own_harness_session(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        await self.valve.message(T, "work")
+        first = self.valve.store.open_task(T)["id"]
+        session = self.valve.store.session(f"{T}#{first}", "opencode")
+        await self.valve.task_complete(T)
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        second = self.valve.store.open_task(T)["id"]
+        self.assertIsNone(self.valve.store.session(f"{T}#{second}", "opencode"))
+        await self.valve.resume(T, first)
+        self.assertEqual(self.valve.active(T), "opencode")
+        self.assertEqual(self.valve.store.session(f"{T}#{first}", "opencode"), session)
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")

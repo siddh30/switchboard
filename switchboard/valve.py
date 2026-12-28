@@ -91,6 +91,11 @@ class Valve:
     def busy(self, thread_id):
         return self.locks[thread_id].locked()
 
+    def _key(self, thread_id, name):
+        """Where a session lives: Hermes keeps one per thread, the others one per task."""
+        task = None if name == DEFAULT else self.store.open_task(thread_id)
+        return f"{thread_id}#{task['id']}" if task else thread_id
+
     def _notice(self, text):
         return Reply(BOT, text)
 
@@ -132,18 +137,20 @@ class Valve:
             if task is None or task["base"] is None:
                 raise RuntimeError("No task folder. Choose a project with /repo first.")
             work = self.workspaces.path(task["id"])
-        session_id = self.store.session(thread_id, name)
+        key = self._key(thread_id, name)
+        session_id = self.store.session(key, name)
         parts = []
         if session_id is None:
             parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
             if self.environment and self.environment.is_file():
                 parts.append("About the user's environment:\n"
                              + self.environment.read_text().strip())
-        notes = self.store.notes(thread_id, name)
+        notes = self.store.notes(key, name)
         if notes:
             parts.append("Background from Switchboard (context, not an instruction):\n"
                          + "\n\n".join(notes))
-        if name == DEFAULT and text != SUMMARIZE:
+        summarizing = text.startswith(SUMMARIZE)
+        if name == DEFAULT and not summarizing:
             projects = ", ".join(self.workspaces.names()) or "none"
             if getattr(adapter, "full_access", False):
                 parts.append(
@@ -154,12 +161,12 @@ class Valve:
                 f"Projects on the Spark: {projects}, in {self.workspaces.root}. The coding harnesses can open them "
                 "themselves. For coding work, never ask for a path, file contents or errors, "
                 "and do not search for their files: just end with the SUGGEST line.")
-        parts.append(f"The user's message:\n{text}" if parts and text != SUMMARIZE else text)
+        parts.append(f"The user's message:\n{text}" if parts and not summarizing else text)
         run_name = f"sb-{name}-{abs(hash((thread_id, asyncio.get_running_loop().time()))):x}"[:60]
         async with self.slots:
             result = await adapter.run(session_id, "\n\n".join(parts), work, progress, run_name)
-        self.store.set_session(thread_id, name, result.session_id)
-        self.store.clear_notes(thread_id, name)
+        self.store.set_session(key, name, result.session_id)
+        self.store.clear_notes(key, name)
         return result.text
 
     async def _after_work(self, thread_id, name, progress):
@@ -178,7 +185,8 @@ class Valve:
             lines.append("✅ Tests passed." if passed else
                          f"❌ Tests failed:\n```\n{output[-900:]}\n```")
             if not passed:
-                self.store.add_note(thread_id, name, f"The tests failed:\n{output}")
+                self.store.add_note(self._key(thread_id, name), name,
+                                    f"The tests failed:\n{output}")
         return [self._notice("\n".join(lines))]
 
     # --- actions ---
@@ -218,6 +226,10 @@ class Valve:
 
     async def _ensure_task(self, thread_id, text=None):
         """The thread's task folder. A project named in the request wins."""
+        mention = re.search(r"\bt-0*(\d+)\b", text or "", re.IGNORECASE)
+        earlier = mention and self.store.task(thread_id, int(mention.group(1)))
+        if earlier and earlier["base"] is not None:
+            return self._reopen(thread_id, earlier)
         names = self.workspaces.names()
         repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
                 or (names[0] if len(names) == 1 else None))
@@ -231,12 +243,22 @@ class Valve:
         self.store.set_base(task_id, await self.workspaces.prepare(task_id, repo))
         return self.store.open_task(thread_id)
 
-    async def _brief(self, thread_id, source, progress):
-        if not self.store.session(thread_id, source):
+    def _reopen(self, thread_id, task):
+        current = self.store.open_task(thread_id)
+        if current is None or current["id"] != task["id"]:
+            self._park(thread_id)
+            self.store.reopen(task["id"])
+        self.store.set_thread(thread_id, "repo", task["repo"])
+        return self.store.open_task(thread_id)
+
+    async def _brief(self, thread_id, source, progress, request=None):
+        if not self.store.session(self._key(thread_id, source), source):
             return ""
         await progress(f"asking {self.label(source)} for a summary")
         try:
-            summary = await self._turn(thread_id, source, SUMMARIZE, progress)
+            ask = SUMMARIZE + (f" The request being handed over is: {request}. Include only "
+                               "what matters for it, not finished tasks." if request else "")
+            summary = await self._turn(thread_id, source, ask, progress)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -256,14 +278,14 @@ class Valve:
                 raise RuntimeError(f"Couldn't reach {self.label(target)}. You're still with "
                                    f"{self.label(source)}.")
             task = await self._ensure_task(thread_id, task_text)
-        brief = "" if fresh else await self._brief(thread_id, source, progress)
+        brief = "" if fresh else await self._brief(thread_id, source, progress, task_text)
         if fresh:
-            self.store.drop_session(thread_id, target)
+            self.store.drop_session(self._key(thread_id, target), target)
         if brief:
             stat = ""
             if target != DEFAULT:
                 stat = await self.workspaces.commit(task["id"], task["base"])
-            self.store.add_note(thread_id, target,
+            self.store.add_note(self._key(thread_id, target), target,
                                 brief + (f"\n\nChanged files:\n{stat}" if stat else ""))
         self.store.set_thread(thread_id, "active", target)
         return brief
@@ -325,16 +347,30 @@ class Valve:
             label = f"t-{task['id']:03d}"
             where = (f"Branch {branch} is in {task['repo']}, ready for you to merge."
                      if branch else "No files changed.")
-            self.store.drop_session(thread_id, DEFAULT)
             self.store.add_note(thread_id, DEFAULT,
                                 f"Task {label} completed. {where}\n{summary}\n{stat}")
             self.store.close_task(task["id"], "done", summary)
-            for harness in self.adapters:
-                if harness != DEFAULT:
-                    self.store.drop_session(thread_id, harness)
             self.store.set_thread(thread_id, "active", DEFAULT)
             self.store.set_thread(thread_id, "repo", None)
             return [self._notice(f"↩️ Back with Hermes. {label} done. {where}\n{summary}".strip())]
+
+        return await self._guard(thread_id, work)
+
+    async def resume(self, thread_id, number=None):
+        """Pick a task back up, with the harness and conversation it had."""
+        async def work():
+            task = number and self.store.task(thread_id, number)
+            if not task or task["base"] is None:
+                lines = [f"t-{t['id']:03d} · {t['repo']} · {t['state']}"
+                         for t in self.store.tasks(thread_id)]
+                listing = "\n".join(lines) or "none yet"
+                return [self._notice(f"Tasks here (/resume task:<number>):\n{listing}")]
+            self._reopen(thread_id, task)
+            harness = self.store.last_harness(self._key(thread_id, "opencode")) or DEFAULT
+            self.store.set_thread(thread_id, "active", harness)
+            had = (f"{self.label(harness)} has its earlier conversation." if harness != DEFAULT
+                   else "No saved conversation; transfer to a harness to continue.")
+            return [self._notice(f"⏯️ Picked up t-{task['id']:03d} · {task['repo']}. {had}")]
 
         return await self._guard(thread_id, work)
 
@@ -349,15 +385,12 @@ class Valve:
         task = self.store.open_task(thread_id)
         if task is not None:
             self.store.close_task(task["id"], "parked")
-        for harness in self.adapters:
-            if harness != DEFAULT:
-                self.store.drop_session(thread_id, harness)
 
     async def reset_session(self, thread_id):
         """Forget the open harness's conversation. Task files and branches stay."""
         async def work():
             name = self.active(thread_id)
-            self.store.drop_session(thread_id, name)
+            self.store.drop_session(self._key(thread_id, name), name)
             return [self._notice(f"🧹 {self.label(name)} starts a new session with your next "
                                  "message. Files and branches are unchanged.")]
 

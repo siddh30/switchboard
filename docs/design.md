@@ -140,6 +140,7 @@ sequenceDiagram
 |---|---|
 | `/transfer-to-<harness>` | Open that harness |
 | `/new-task` | New task and session, same harness |
+| `/resume [task:N]` | Reopen an earlier task with its harness session |
 | `/task-complete` | Save summary, return to Hermes |
 | `/reset-harness` | Return to Hermes without a summary; nothing is deleted |
 

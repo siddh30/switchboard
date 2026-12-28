@@ -61,6 +61,8 @@ sequenceDiagram
   after a coding turn and feeds failures back.
 - **A failed transfer changes nothing.** The switch happens only once the target
   is reachable and the summary is ready.
+- **Sessions belong to tasks.** A new task starts new harness sessions; picking
+  one back up restores its own. Hermes keeps one conversation per thread.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 
@@ -70,7 +72,8 @@ sequenceDiagram
 |---|---|
 | `/repo name:<project> [new:True]` | Choose or create the project for this thread |
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
-| `/task-complete` | Publish the branch, tell Hermes, return. The next task starts clean |
+| `/task-complete` | Publish the branch, tell Hermes, return |
+| `/resume [task:N]` | Pick a task back up with its harness conversation; no number lists tasks |
 | `/reset-harness` | Return to Hermes, sending nothing |
 | `/reset-session` | Forget the open harness's conversation; files stay |
 | `/new-task` | New branch and session in the same harness |

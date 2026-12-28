@@ -26,6 +26,9 @@ async def handle(valve, thread, line):
         replies = await valve.reset_session(thread)
     elif command == "/new-task":
         replies = await valve.new_task(thread)
+    elif command == "/resume":
+        number = int(words[0].removeprefix("t-")) if words else None
+        replies = await valve.resume(thread, number)
     elif command == "/repo":
         replies = await valve.choose_repo(thread, words[0] if words else None, "new" in words[1:])
     elif command == "/status":
