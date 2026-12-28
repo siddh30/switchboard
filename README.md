@@ -67,8 +67,9 @@ sequenceDiagram
 - **Attachments belong to tasks.** Every harness on a task can open its files and
   read long documents in parts. `/task-complete` deletes them. In chat with
   Hermes only the latest files are kept.
-- **You can add instructions mid-task.** OpenCode reads them between its own
-  steps. For the other harnesses they are queued and run next. `/stop` cancels.
+- **You can add instructions mid-task, to any harness.** The reply adapts, and
+  there is still only one. OpenCode reads them between its own steps; the others
+  are restarted with your addition. `/stop` cancels.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 

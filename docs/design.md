@@ -178,10 +178,18 @@ Rules:
 | 5 | Event records | A week of real use is logged |
 | 6 | Saturday review | It proposes a rule you agree with |
 
-## Adding instructions mid-task (built for OpenCode)
+## Adding instructions mid-task (built)
 
-OpenCode reads a message sent while it works, between its own tool calls. The
-other harnesses still get it from the queue, after the step.
+A message sent while a harness works changes the answer being produced; it does
+not get a reply of its own. Every harness does this, one of two ways:
+
+- **Can take it mid-turn** (OpenCode): it reads the message between tool calls.
+- **Cannot** (Hermes, Codex, OpenHands): Switchboard stops it and starts it again
+  with your request, the steps already started and what you added. Files already
+  changed stay. A step that was half done, such as a command on another machine,
+  may run twice.
+
+A harness moves to the first way when its bridge is written; nothing else changes.
 
 ```mermaid
 sequenceDiagram
@@ -223,10 +231,5 @@ Rules:
   `opencode serve` needs a random port and a password.
 - **Files** sent with a steer go to the task's folder; the message names them.
 
-Build order, each step usable on its own:
-
-1. OpenCode bridge. Done: `switchboard/bridges/opencode.py`.
-2. Codex bridge.
-3. Hermes. First confirm that `acp` mode keeps the tool restrictions; without
-   them Hermes stays on the queue.
-4. OpenHands.
+Native bridges still to write: Codex (`turn/steer`), Hermes (`acp`, only if it
+keeps the tool restrictions) and OpenHands.

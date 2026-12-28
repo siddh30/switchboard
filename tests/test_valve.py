@@ -240,20 +240,25 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Search it first", prompt)
         self.assertLess(len(prompt), 5_000)
 
-    async def test_instructions_sent_mid_task_are_passed_on_next(self):
-        release, adapter = asyncio.Event(), self.a["hermes"]
-        normal = adapter.run
+    async def test_a_harness_without_steering_is_restarted_with_the_new_message(self):
+        self.valve.settle = 0
+        adapter = self.a["hermes"]
+        normal, calls = adapter.run, []
 
-        async def slow(*args, **kwargs):
-            await release.wait()
-            return await normal(*args, **kwargs)
+        async def slow_first(session_id, prompt, *args, **files):
+            calls.append(prompt)
+            if len(calls) == 1:
+                await asyncio.sleep(60)
+            return await normal(session_id, prompt, *args, **files)
 
-        adapter.run = slow
+        adapter.run = slow_first
         first = asyncio.ensure_future(self.valve.message(T, "plan a trip"))
         await asyncio.sleep(0.01)
-        self.assertIn("Got it", (await self.valve.message(T, "make it in May"))[0].text)
-        release.set()
-        self.assertEqual((await first)[-1].then, "make it in May")
+        self.assertTrue((await self.valve.message(T, "make it in May"))[0].ack)
+        replies = await asyncio.wait_for(first, 5)
+        self.assertEqual((len(replies), replies[0].then, len(calls)), (1, None, 2))
+        self.assertIn("plan a trip", calls[1])
+        self.assertIn("make it in May", calls[1])
 
     async def test_a_steerable_harness_gets_instructions_while_it_works(self):
         release, adapter = asyncio.Event(), self.a["opencode"]
@@ -271,7 +276,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.transfer(T, "opencode")
         turn = asyncio.ensure_future(self.valve.message(T, "fix it"))
         await asyncio.sleep(0.01)
-        self.assertIn("Sent to", (await self.valve.message(T, "not the tests"))[0].text)
+        self.assertTrue((await self.valve.message(T, "not the tests"))[0].ack)
         await self.valve.message(T, "and add docs")
         release.set()
         self.assertEqual((await turn)[-1].then, "and add docs")

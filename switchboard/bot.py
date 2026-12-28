@@ -253,6 +253,12 @@ class Switchboard(discord.Client):
                 return
         if self.valve.busy(key):
             for reply in await self.valve.message(key, text, files=files):
+                if reply.ack:  # no message of its own; the answer will reflect it
+                    try:
+                        await message.add_reaction("👀")
+                        continue
+                    except discord.HTTPException:
+                        pass
                 await self.post(message.channel, reply)
         else:
             title = f"{self.valve.label(self.valve.active(key))} working"
