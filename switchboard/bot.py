@@ -220,6 +220,29 @@ class Approve(discord.ui.View):
         return callback
 
 
+class ConfirmReset(discord.ui.View):
+    """Deleted messages can't be brought back, so ask first."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=60)
+        self.bot = bot
+
+    @discord.ui.button(label="Reset and delete messages", style=discord.ButtonStyle.danger)
+    async def reset(self, interaction, _):
+        if interaction.user.id not in self.bot.allowed_users:
+            await interaction.response.send_message("Not allowed.", ephemeral=True)
+            return
+        self.stop()
+        await interaction.response.edit_message(content="Resetting...", view=None)
+        await interaction.edit_original_response(
+            content=await self.bot.reset(interaction.channel))
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, _):
+        self.stop()
+        await interaction.response.edit_message(content="Nothing was changed.", view=None)
+
+
 class Switchboard(discord.Client):
     def __init__(self, valve, users, channels, review=None):
         intents = discord.Intents.default()
@@ -329,6 +352,35 @@ class Switchboard(discord.Client):
             await self.ask(channel, "Choose one:", "pick", reply.tasks, reply.original)
         if reply.route_back:
             await self.ask(channel, "Route back to Hermes?", "back", reply.route_back)
+
+    async def reset(self, channel):
+        """Forget the conversation, then take its messages off the screen."""
+        key = str(channel.id)
+        if self.valve.busy(key):
+            return "Still working on your last request. /stop it first. Nothing was changed."
+        reply = (await self.valve.reset_session(key))[0]
+        try:
+            problem = await self.clear_messages(channel)
+        except discord.HTTPException as error:
+            problem = f"Some messages could not be deleted: {error}"
+        if self.valve.store.thread(key)["status_message_id"]:
+            await self.update_status(channel)
+        return f"{reply.text}\n{problem}".strip()
+
+    async def clear_messages(self, channel):
+        """Delete everything but pinned messages. Returns what stopped a full clear."""
+        problem = "In a DM, Discord only lets me delete my own messages."
+        if not isinstance(channel, discord.DMChannel):
+            try:
+                await channel.purge(limit=None, check=lambda m: not m.pinned)
+                return ""
+            except discord.Forbidden:
+                problem = ("I only removed my own messages. To clear everything, give my role "
+                           "the Manage Messages and Read Message History permissions.")
+        async for message in channel.history(limit=None):
+            if message.author == self.user and not message.pinned:
+                await message.delete()
+        return problem
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
@@ -459,8 +511,15 @@ class Switchboard(discord.Client):
             await self.command(interaction, "Resetting", lambda key, p: valve.reset_harness(key))
 
         async def reset_session(interaction: discord.Interaction):
-            await self.command(interaction, "Resetting session",
-                               lambda key, p: valve.reset_session(key))
+            if interaction.user.id not in self.allowed_users:
+                await interaction.response.send_message("Not allowed.", ephemeral=True)
+                return
+            where = ("this DM (my messages only)"
+                     if isinstance(interaction.channel, discord.DMChannel)
+                     else f"#{interaction.channel.name}")
+            await interaction.response.send_message(
+                f"Every harness forgets this conversation, and all messages in {where} except "
+                "pinned ones are deleted for good.", view=ConfirmReset(self), ephemeral=True)
 
         async def new_task(interaction: discord.Interaction):
             await self.command(interaction, "New task", lambda key, p: valve.new_task(key))
@@ -490,7 +549,7 @@ class Switchboard(discord.Client):
 
         self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
         self._add("reset-harness", "Return to Hermes without a summary", reset_harness)
-        self._add("reset-session", "Forget the open harness's conversation", reset_session)
+        self._add("reset-session", "Start every harness over and delete the messages here", reset_session)
         self._add("new-task", "Start a new task in this harness", new_task)
         self._add("resume", "Pick an earlier task back up (no number lists them)", resume)
         self._add("repo", "Choose or create the project for this thread", repo)

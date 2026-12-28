@@ -88,10 +88,10 @@ sequenceDiagram
 |---|---|
 | `/repo name:<project> [new:True]` | Choose or create the project for this thread |
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
+| `/reset-session` | Every harness starts over and the chat's messages are deleted (pinned ones stay; asks first) |
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/resume [task:N]` | Pick a task back up with its harness conversation; no number lists tasks |
 | `/reset-harness` | Return to Hermes, sending nothing |
-| `/reset-session` | Forget the open harness's conversation; files stay |
 | `/new-task` | New branch and session in the same harness |
 | `/status`, `/stop` | Show who is open; cancel the running turn |
 | `/review` | Review the last week now; also sent to you on Saturdays |

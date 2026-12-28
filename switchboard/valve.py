@@ -311,14 +311,13 @@ class Valve(MidTurn, Turns, Tasks):
         return await self._guard(thread_id, work)
 
     async def reset_session(self, thread_id):
-        """Forget the open harness's conversation. Task files and branches stay."""
+        """Every harness starts over in this chat. Task files and branches stay."""
         async def work():
-            name = self.active(thread_id)
-            self.store.drop_session(self._key(thread_id, name), name)
-            if name == DEFAULT:
-                attachments.discard(self.shelf(thread_id, DEFAULT))
-            return [self._notice(f"🧹 {self.label(name)} starts a new session with your next "
-                                 "message. Files and branches are unchanged.")]
+            self.store.forget_chat(thread_id)
+            attachments.discard(self.shelf(thread_id, DEFAULT))
+            self.store.set_thread(thread_id, "active", DEFAULT)
+            return [self._notice("🧹 Fresh start: every harness begins a new conversation. "
+                                 "Files and branches are unchanged.")]
 
         return await self._guard(thread_id, work)
 
