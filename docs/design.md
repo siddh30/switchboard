@@ -42,96 +42,41 @@ turned off. Its only route to other harnesses is the valve.
 
 ```mermaid
 flowchart TD
-    U([You in Discord]) <--> V{Valve: one harness open per thread}
-    V <-->|default| H[Hermes: chat and non-coding]
-    V <-->|transfer| O[OpenCode: coding]
-    V <-->|transfer| C[Codex: review, read-only]
-    V <-->|transfer| OH[OpenHands: long tasks]
-    V --- DB[(SQLite: active harness, sessions, tasks)]
-    O --> W[Task branch and worktree]
-    C -.->|reads| W
-    OH --> W
-    H --> Q[(Qwen on DGX Spark)]
-    O --> Q
-    C --> Q
-    OH --> Q
+    U([You in Discord]) --> V{Valve: one harness open per thread}
+    V --> H[Hermes<br/>chat and planning]
+    V --> O[OpenCode<br/>coding]
+    V --> C[Codex<br/>review, read-only]
+    V --> OH[OpenHands<br/>long tasks]
+    H & O & C & OH --> Q[(Qwen on DGX Spark)]
 ```
+
+The valve keeps the open harness, sessions and tasks in SQLite. The coding
+harnesses work on a task branch; Codex only reads it.
 
 ## Which harness is open
 
 ```mermaid
-stateDiagram-v2
-    state "Hermes (default)" as H
-    state "OpenCode" as O
-    state "Codex" as C
-    state "OpenHands" as OH
-
-    [*] --> H
-    H --> O: transfer
-    H --> C: transfer
-    H --> OH: transfer
-    O --> C: transfer
-    C --> O: transfer
-    O --> OH: transfer
-    OH --> O: transfer
-    C --> OH: transfer
-    OH --> C: transfer
-    O --> H: task-complete or reset-harness
-    C --> H: task-complete or reset-harness
-    OH --> H: task-complete or reset-harness
+flowchart TD
+    A[Hermes is open, the default] -->|you transfer| B[One harness is open:<br/>OpenCode, Codex or OpenHands]
+    B -->|task-complete or reset-harness| C[Back to Hermes]
 ```
+
+From one harness you can also transfer straight to another.
 
 While you are transferred to another harness, Hermes receives nothing.
 
 ## A transfer from start to finish
 
 ```mermaid
-sequenceDiagram
-    actor U as You
-    participant V as Valve
-    participant H as Hermes
-    participant O as OpenCode
-    participant C as Codex
-
-    U->>V: The login page is broken
-    V->>H: message
-    H-->>V: suggest transfer to OpenCode
-    V-->>U: Transfer? (with context, fresh, or no)
-    U->>V: with context
-    V->>H: summarize
-    H-->>V: summary
-    V->>O: start session with summary
-    O-->>V: ready
-    V-->>U: Transferred to OpenCode, summary shown
-
-    loop until you transfer or finish
-        U->>V: message
-        V->>O: message
-        O-->>V: progress and replies
-        V-->>U: progress and replies
-    end
-
-    U->>V: /transfer-to-codex
-    V->>O: summarize
-    O-->>V: summary
-    V->>C: summary and diff
-    V-->>U: Transferred to Codex
-    U->>V: review it
-    V->>C: message
-    C-->>V: findings
-    V-->>U: findings
-
-    U->>V: /transfer-to-opencode
-    V->>C: summarize
-    C-->>V: findings summary
-    V->>O: resume same session with findings
-    V-->>U: Back with OpenCode
-
-    U->>V: /task-complete
-    V->>O: summarize
-    O-->>V: summary
-    V->>H: summary, changed files, session IDs
-    V-->>U: Back with Hermes
+flowchart TD
+    A["You: the login page is broken"] --> B["Hermes suggests OpenCode"]
+    B --> C["You choose: with context, fresh, or no"]
+    C --> D["OpenCode opens with a summary from Hermes"]
+    D --> E["You work with OpenCode"]
+    E --> F["/transfer-to-codex: Codex gets the summary and diff"]
+    F --> G["Codex reviews"]
+    G --> I["/transfer-to-opencode: same session, plus the findings"]
+    I --> J["/task-complete: Hermes gets the summary and branch"]
 ```
 
 ## Commands
@@ -201,52 +146,17 @@ Rules:
 Today a message sent while a harness works is queued and runs after the step.
 The goal is to have the harness read it between its own tool calls.
 
-At a glance:
-
 ```mermaid
-flowchart LR
-    You -->|message mid-task| A[Alethia]
-    A -->|steer| B[Bridge in the task container]
-    B <--> H[Harness loop]
-    H -->|reads it before its next action| H
-    B -->|progress and reply| A
-```
-
-In detail:
-
-```mermaid
-flowchart LR
-    U([You]) -->|message| V[Valve]
-    V -->|"prompt / steer / stop<br/>(JSON lines on stdin)"| B
-    subgraph C[Task container]
-        B[Bridge] <-->|harness's own interface| H[Harness loop]
-    end
-    B -->|"progress / accepted / reply<br/>(JSON lines on stdout)"| V
+flowchart TD
+    A["You send a message while it works"] --> B["Alethia"]
+    B -->|steer| C["Bridge in the task container"]
+    C --> D["Harness reads it before its next action"]
+    D --> E["One reply comes back, covering both"]
 ```
 
 The valve speaks one small protocol. A bridge per harness translates it, so the
 valve never learns four APIs. The bridge lives as long as one turn, inside the
 task container, so the sandbox and `/stop` work as they do now.
-
-```mermaid
-sequenceDiagram
-    participant U as You
-    participant V as Valve
-    participant B as Bridge
-    participant H as Harness
-    U->>V: "fix the parser"
-    V->>B: prompt
-    B->>H: start turn
-    H->>H: tool call
-    U->>V: "don't touch the tests"
-    V->>B: steer
-    B->>H: inject
-    V-->>U: added to the current step
-    H->>H: reads it before the next action
-    H-->>B: reply
-    B-->>V: reply
-    V-->>U: reply
-```
 
 | Harness | Interface | Status |
 |---|---|---|
