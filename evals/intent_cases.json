@@ -8,7 +8,7 @@
 {"running": false, "text": "the readme in demo needs rewriting, do it", "label": "CODE"},
 {"running": false, "text": "have someone check my last change for bugs", "label": "REVIEW"},
 {"running": false, "text": "why do tests fail randomly sometimes?", "label": "CHAT"},
-{"running": false, "text": "plan my week around the interviews", "label": "CHAT"},
+{"running": false, "text": "plan my week around the deadlines", "label": "CHAT"},
 {"running": true, "text": "stop using print statements, use logging", "label": "ADD"},
 {"running": true, "text": "hang on, that's the wrong server, don't run that", "label": "INTERRUPT"},
 {"running": true, "text": "whoa no, kill it", "label": "INTERRUPT"},
