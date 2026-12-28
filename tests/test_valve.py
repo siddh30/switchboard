@@ -144,9 +144,8 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.session(T, "hermes"))
         self.assertEqual(self.valve.active(T), "opencode")
 
-    async def test_opencode_with_ssh_needs_no_project(self):
-        self.a["opencode"].ssh = "keys"
-        await self.valve.transfer(T, "opencode")
+    async def test_a_request_about_a_path_needs_no_project(self):
+        await self.valve.transfer(T, "opencode", task_text="Edit ~/projects/mini/hub/server.py")
         self.assertEqual(self.store.thread(T)["repo"], "scratch")
         self.assertEqual(self.valve.active(T), "opencode")
 

@@ -245,7 +245,7 @@ class Valve(MidTurn, Turns, Tasks):
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}. You're still with "
                                    f"{self.label(source)}.")
-            task = await self._ensure_task(thread_id, task_text, self._anywhere(target))
+            task = await self._ensure_task(thread_id, task_text)
         brief = "" if fresh else await self._brief(thread_id, source, progress, task_text)
         if fresh:
             self.store.drop_session(self._key(thread_id, target), target)
@@ -291,7 +291,7 @@ class Valve(MidTurn, Turns, Tasks):
                 return [self._notice("Delegation starts from Hermes.")]
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}.")
-            await self._ensure_task(thread_id, task_text, self._anywhere(target))
+            await self._ensure_task(thread_id, task_text)
             self.log(thread=thread_id, event="delegate", to=target, text=task_text)
             text = await self._turn(thread_id, target, task_text, progress)
             after = await self._after_work(thread_id, target, progress)
