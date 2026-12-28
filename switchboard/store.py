@@ -33,10 +33,11 @@ class Store:
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        columns = [r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")]
-        for column in ("title", "log"):
-            if column not in columns:
-                self.db.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
+        for table, column in (("tasks", "title TEXT"), ("tasks", "log TEXT"),
+                              ("threads", "private INTEGER")):
+            names = [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]
+            if column.split()[0] not in names:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     def _row(self, sql, *args):
         return self.db.execute(sql, args).fetchone()
@@ -96,12 +97,40 @@ class Store:
     def set_base(self, task_id, base):
         self.db.execute("UPDATE tasks SET base=? WHERE id=?", (base, task_id))
 
+    def set_private(self, thread_id, private):
+        self.thread(thread_id)
+        self.db.execute("UPDATE threads SET private=? WHERE thread_id=?", (int(private), thread_id))
+
+    def unsorted(self):
+        """Joined chats not yet known to be a DM or a server channel."""
+        return [r[0] for r in self.db.execute(
+            "SELECT joined.thread_id FROM joined LEFT JOIN threads USING (thread_id) "
+            "WHERE threads.private IS NULL")]
+
+    def shared(self, thread_id):
+        """Chats that share one task memory. A DM, or one not known to be a server chat, is alone."""
+        if self.thread(thread_id)["private"] != 0:
+            return [thread_id]
+        return [r[0] for r in self.db.execute("SELECT thread_id FROM threads WHERE private=0")]
+
     def task(self, thread_id, task_id):
-        return self._row("SELECT * FROM tasks WHERE thread_id=? AND id=?", thread_id, task_id)
+        row = self._row("SELECT * FROM tasks WHERE id=?", task_id)
+        return row if row and row["thread_id"] in self.shared(thread_id) else None
 
     def tasks(self, thread_id, limit=10):
-        return self.db.execute("SELECT * FROM tasks WHERE thread_id=? AND base IS NOT NULL "
-                               "ORDER BY id DESC LIMIT ?", (thread_id, limit)).fetchall()
+        """This chat's tasks first, then those of the chats that share its memory."""
+        chats = self.shared(thread_id)
+        marks = ",".join("?" * len(chats))
+        return self.db.execute(
+            f"SELECT * FROM tasks WHERE thread_id IN ({marks}) AND base IS NOT NULL "
+            "ORDER BY thread_id != ?, id DESC LIMIT ?", (*chats, thread_id, limit)).fetchall()
+
+    def move_task(self, task_id, old, new):
+        """Bring a task, and its saved conversations, to another chat."""
+        self.db.execute("UPDATE tasks SET thread_id=?, state='parked' WHERE id=?", (new, task_id))
+        for table in ("sessions", "notes"):
+            self.db.execute(f"UPDATE {table} SET thread_id=? WHERE thread_id=?",
+                            (f"{new}#{task_id}", f"{old}#{task_id}"))
 
     def set_title(self, task_id, title):
         self.db.execute("UPDATE tasks SET title=? WHERE id=? AND title IS NULL", (title, task_id))

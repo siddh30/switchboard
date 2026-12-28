@@ -33,10 +33,16 @@ class Tasks:
                  if not current or t["id"] != current["id"]]
         if found is not None:
             order = {number: place for place, number in enumerate(found)}
-            tasks = sorted((t for t in tasks if t["id"] in order), key=lambda t: order[t["id"]])
+            tasks = sorted((t for t in tasks if t["id"] in order),
+                           key=lambda t: (t["thread_id"] != thread_id, order[t["id"]]))
         named = {int(n) for n in re.findall(r"\bt-0*(\d+)\b", text, re.IGNORECASE)}
         tasks.sort(key=lambda t: t["id"] not in named)
-        return [(t["id"], f"t-{t['id']:03d} · {t['title'] or t['repo']}"[:80]) for t in tasks[:3]]
+        choices = []
+        for task in tasks[:3]:
+            suffix = "" if task["thread_id"] == thread_id else " (other thread)"
+            label = f"t-{task['id']:03d} · {task['title'] or task['repo']}"
+            choices.append((task["id"], label[:80 - len(suffix)] + suffix))
+        return choices
 
     def _use(self, thread_id, repo):
         if repo != self.store.thread(thread_id)["repo"]:
@@ -142,6 +148,17 @@ class Tasks:
                          for t in self.store.tasks(thread_id)]
                 listing = "\n".join(lines) or "none yet"
                 return [self._notice(f"Tasks here (say \"pick up t-<number>\" or use /resume):\n{listing}")]
+            source = task["thread_id"]
+            if source != thread_id:
+                if self.busy(source):
+                    return [self._notice("That task is being worked on in another thread. Try "
+                                         "again when it has finished.")]
+                there = self.store.open_task(source)
+                if there and there["id"] == task["id"]:
+                    self.store.set_thread(source, "active", DEFAULT)
+                    self.store.set_thread(source, "repo", None)
+                self.store.move_task(task["id"], source, thread_id)
+                task = self.store.task(thread_id, task["id"])
             self._reopen(thread_id, task)
             harness = self.store.last_harness(self._key(thread_id, "opencode")) or DEFAULT
             self.store.set_thread(thread_id, "active", harness)

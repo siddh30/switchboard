@@ -236,8 +236,9 @@ class Turns:
         for task in self.store.tasks(thread_id, 100):
             if only and task["id"] not in only:
                 continue
-            session = self.store.last_harness(f"{thread_id}#{task['id']}")
-            line = (f"t-{task['id']:03d} · {task['repo']} · {task['state']} · "
+            session = self.store.last_harness(f"{task['thread_id']}#{task['id']}")
+            where = "this thread" if task["thread_id"] == thread_id else "another thread"
+            line = (f"t-{task['id']:03d} · {where} · {task['repo']} · {task['state']} · "
                     f"{task['title'] or 'no description'}")
             if session:
                 line += f" · saved {self.label(session)} conversation"
@@ -246,4 +247,4 @@ class Turns:
             elif task["log"]:
                 line += f"\n  asked: {task['log'][-300:]}"
             lines.append(line)
-        return "\n".join(lines[:30])
+        return "\n".join(lines[:60])

@@ -36,7 +36,8 @@ Examples:
 
 MATCH = """You are given the user's task records and one message from them. Which tasks is the message
 about? Answer with their numbers like t-004, best first, at most 3, separated by commas. Judge by
-meaning, not exact words. If none really matches, answer NONE."""
+meaning, not exact words. When several fit about equally, put those marked this thread first. If
+none really matches, answer NONE."""
 
 
 def _complete(system, user):

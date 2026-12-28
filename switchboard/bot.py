@@ -319,12 +319,29 @@ class Switchboard(discord.Client):
 
     async def on_ready(self):
         log.info("connected as %s", self.user)
+        await self.sort_chats()
         notices, self.notices = self.notices, []  # on_ready also fires on reconnects
         for thread_id, text in notices:
             try:
                 await self.post(await self.fetch_channel(int(thread_id)), Reply(BOT, text))
             except discord.HTTPException:
                 log.warning("could not say what was interrupted")
+
+    def remember(self, channel):
+        """Note the chat, and whether it is a DM: DM tasks are not shared."""
+        key = str(channel.id)
+        self.valve.store.join(key)
+        self.valve.store.set_private(key, isinstance(channel, discord.DMChannel))
+
+    async def sort_chats(self):
+        """Older records don't say which chats are DMs. Ask Discord once."""
+        for key in self.valve.store.unsorted():
+            if not key.isdigit():
+                continue
+            try:
+                self.remember(await self.fetch_channel(int(key)))
+            except discord.HTTPException:
+                log.info("could not look up an old chat; it stays on its own")
 
     async def post(self, channel, reply):
         """Post under the harness's name via a webhook, else prefix the name."""
@@ -436,7 +453,7 @@ class Switchboard(discord.Client):
         if not called and not self.listening(message.channel):
             return
         key = str(message.channel.id)
-        self.valve.store.join(key)
+        self.remember(message.channel)
         text = message.content
         for mention in (f"<@{self.user.id}>", f"<@!{self.user.id}>"):
             text = text.replace(mention, "")
@@ -489,7 +506,7 @@ class Switchboard(discord.Client):
             await interaction.response.send_message("Not allowed.", ephemeral=True)
             return
         key = str(interaction.channel.id)
-        self.valve.store.join(key)
+        self.remember(interaction.channel)
         await interaction.response.send_message(f"`/{interaction.command.name}`")
         await self.perform(interaction.channel, title, lambda p: action(key, p))
 

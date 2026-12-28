@@ -186,7 +186,8 @@ network. The tests then run without it.
 ## Remembering past tasks
 
 The database keeps each task's title, latest requests, summary and saved
-session. Nothing is loaded into a conversation until you ask about past work:
+session. All server threads share this memory, the current thread's tasks ranked
+first; a DM keeps its own. Nothing is loaded into a conversation until you ask about past work:
 the model reads the intent, searches the records by meaning, and offers the
 matching task to pick up, or gives Hermes the records to answer from.
 

@@ -526,6 +526,32 @@ class ResetThreadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
 
+class SharedMemoryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_server_threads_share_tasks_and_a_dm_does_not(self):
+        store = Store()
+        adapters = {"hermes": Fake("hermes", sandboxed=False), "opencode": Fake("opencode")}
+        valve = Valve(store, adapters, FakeSpaces(), files_dir=tempfile.mkdtemp())
+        for chat, private in (("1", False), ("2", False), ("dm", True)):
+            store.set_private(chat, private)
+        for chat in ("1", "2", "dm"):
+            await valve.choose_repo(chat, "demo")
+            await valve.transfer(chat, "opencode")
+            await valve.message(chat, f"work from {chat}")
+            await valve.reset_harness(chat)
+        first, second, dm = (store.open_task(c)["id"] for c in ("1", "2", "dm"))
+        self.assertEqual([t["id"] for t in store.tasks("1")], [first, second])  # own first
+        self.assertEqual([t["id"] for t in store.tasks("2")], [second, first])
+        self.assertEqual([t["id"] for t in store.tasks("dm")], [dm])
+        self.assertIsNone(store.task("1", dm))
+        self.assertIsNone(store.task("dm", first))
+        # Picking up another thread's task brings it here, with its conversation.
+        await valve.resume("1", second)
+        self.assertEqual(store.open_task("1")["id"], second)
+        self.assertEqual(valve.active("1"), "opencode")
+        self.assertIsNotNone(store.session(f"1#{second}", "opencode"))
+        self.assertIsNone(store.open_task("2"))
+
+
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
     async def test_proposes_notes_and_applies_only_when_told(self):
         data = Path(tempfile.mkdtemp())
