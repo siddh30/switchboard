@@ -87,12 +87,13 @@ def main():
     def listen():
         for line in sys.stdin:
             message = json.loads(line)
+            # First: sending waits for the running step, which this may have to end.
+            if message.get("urgent"):
+                stop_commands()
             if message.get("text"):
                 conversation.send_message(message["text"])
                 sent.set()
                 emit("steered", id=message["id"])
-            if message.get("urgent"):
-                stop_commands()
 
     threading.Thread(target=listen, daemon=True).start()
     try:
