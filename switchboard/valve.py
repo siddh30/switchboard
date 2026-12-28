@@ -14,6 +14,13 @@ SUGGESTION = re.compile(r"^\W*SUGGEST:\s*(opencode|codex|openhands)\s*\|\s*(.+?)
                         re.IGNORECASE | re.MULTILINE)
 # Clear requests for engineering work, used when the model misses them.
 WORK = re.compile(r"\b(fix|debug|implement|refactor|review|migrate)\b", re.IGNORECASE)
+# "pick back up t-006", "resume my earlier task"
+RESUME = re.compile(
+    r"\b(?:pick(?:ing)?(?:\s+back)?(?:\s+up)?|resume|reopen|continue|go(?:ing)?\s+back\s+to)\s+"
+    r"(?:(?:a|an|the|that|my)\s+)?(?:(?:previous|earlier|old|last|other)\s+)?"
+    r"(?:(?:task\s+)?t-0*(\d+)\b|task\b(?![ -](?:list|button|queue|runner)))", re.IGNORECASE)
+ASK_HERMES = ("If the user wants to go back to another or earlier task, do not do it yourself: "
+              "ask them to connect to Hermes with /reset-harness or /task-complete.")
 SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
              "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
              "the goal, decisions, anything the user asked to have remembered, what is done and "
@@ -142,6 +149,8 @@ class Valve:
         parts = []
         if session_id is None:
             parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
+            if name != DEFAULT:
+                parts.append(ASK_HERMES)
             if self.environment and self.environment.is_file():
                 parts.append("About the user's environment:\n"
                              + self.environment.read_text().strip())
@@ -197,6 +206,18 @@ class Valve:
             if project:
                 self._use(thread_id, project)
                 return await retry(progress)
+
+        wanted = RESUME.search(text)
+        if wanted:
+            number = int(wanted.group(1)) if wanted.group(1) else None
+            if self.active(thread_id) == DEFAULT:
+                return await self.resume(thread_id, number)
+            current = self.store.open_task(thread_id)
+            if not (number and current and current["id"] == number):
+                return [self._notice(
+                    "Switching tasks goes through Hermes. Connect to Hermes with /reset-harness "
+                    "(keeps this task open for later) or /task-complete (finishes it), then ask "
+                    "to pick the task up.")]
 
         async def work():
             name = self.active(thread_id)
@@ -364,7 +385,7 @@ class Valve:
                 lines = [f"t-{t['id']:03d} · {t['repo']} · {t['state']}"
                          for t in self.store.tasks(thread_id)]
                 listing = "\n".join(lines) or "none yet"
-                return [self._notice(f"Tasks here (/resume task:<number>):\n{listing}")]
+                return [self._notice(f"Tasks here (say \"pick up t-<number>\" or use /resume):\n{listing}")]
             self._reopen(thread_id, task)
             harness = self.store.last_harness(self._key(thread_id, "opencode")) or DEFAULT
             self.store.set_thread(thread_id, "active", harness)

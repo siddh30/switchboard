@@ -62,7 +62,8 @@ sequenceDiagram
 - **A failed transfer changes nothing.** The switch happens only once the target
   is reachable and the summary is ready.
 - **Sessions belong to tasks.** A new task starts new harness sessions; picking
-  one back up restores its own. Hermes keeps one conversation per thread.
+  one back up restores its own. Hermes keeps one conversation per thread. To
+  switch tasks you go through Hermes: a harness asks you to connect back first.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 

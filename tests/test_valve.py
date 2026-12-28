@@ -181,6 +181,22 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.valve.active(T), "opencode")
         self.assertEqual(self.valve.store.session(f"{T}#{first}", "opencode"), session)
 
+    async def test_only_hermes_picks_a_task_back_up(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        await self.valve.message(T, "work")
+        first = self.valve.store.open_task(T)["id"]
+        await self.valve.task_complete(T)
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "codex")
+        reply = (await self.valve.message(T, f"pick back up t-{first:03d}"))[0]
+        self.assertIn("Connect to Hermes", reply.text)
+        self.assertEqual(self.valve.active(T), "codex")
+        await self.valve.reset_harness(T)
+        await self.valve.message(T, f"pick back up t-{first:03d}")
+        self.assertEqual((self.valve.active(T), self.valve.store.open_task(T)["id"]),
+                         ("opencode", first))
+
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
 
