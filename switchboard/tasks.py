@@ -191,5 +191,8 @@ class Tasks:
             self.store.set_base(empty["id"], None)
         self._use(thread_id, project)
         await self._ensure_task(thread_id)
+        # A new folder means a new conversation, so say what the answer refers to.
         request = waiting.get("request")
-        return f"Request: {request}\nThe user then said: {text}" if request else text
+        return (f"You were just asked which project to use; you are now in {project}.\n"
+                + (f"Request: {request}\n" if request else "")
+                + f"The user answered: {text}")
