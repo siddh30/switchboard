@@ -1,10 +1,12 @@
 """The valve: exactly one harness is open per thread. Code decides, not a model."""
 
 import asyncio
+import json
 import logging
 import re
 import shutil
 import tempfile
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,13 +20,6 @@ log = logging.getLogger(__name__)
 
 SUGGESTION = re.compile(r"^\W*SUGGEST:\s*(opencode|codex|openhands)\s*\|\s*(.+?)\W*$",
                         re.IGNORECASE | re.MULTILINE)
-# Clear requests for engineering work, used when the model misses them.
-WORK = re.compile(r"\b(fix|debug|implement|refactor|review|migrate)\b", re.IGNORECASE)
-# "pick back up t-006", "resume my earlier task"
-RESUME = re.compile(
-    r"\b(?:pick(?:ing)?(?:\s+back)?(?:\s+up)?|resume|reopen|continue|go(?:ing)?\s+back\s+to)\s+"
-    r"(?:(?:a|an|the|that|my)\s+)?(?:(?:previous|earlier|old|last|other)\s+)?"
-    r"(?:(?:task\s+)?t-0*(\d+)\b|task\b(?![ -](?:list|button|queue|runner)))", re.IGNORECASE)
 ASK_HERMES = (
     "Items, steps and to-dos within your current task are yours to pick up and continue. Look in "
     "this conversation first. Only if the user asks to pick something up that is not part of it "
@@ -41,7 +36,6 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "the goal, decisions, anything the user asked to have remembered, what is done and "
              "what is left. Leave out routing, transfers and these instructions. Reply with the summary only. Do not use tools and do not add a "
              "SUGGEST line.")
-URGENT = re.compile(r"^\W*(stop|cancel|abort)\b", re.IGNORECASE)
 CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
             "{repo}. In one or two sentences, say what you understand and ask what to do next. "
             "Do not use tools.")
@@ -76,10 +70,19 @@ class Reply:
     then: str | None = None  # send this to the newly opened harness straight away
     ack: bool = False  # only says a message was taken in; a reaction is enough
     route_back: str | None = None  # something to look for via Hermes, if the user agrees
+    tasks: list | None = None  # (number, title) choices to pick back up
+    original: str | None = None  # the message to send if none of those is wanted
+    stop_button: bool = False  # offer to cut the current step short
+    urgent: bool = False  # the current step is being cut short
 
 
 async def silent(_):
     pass
+
+
+async def chat(context, text):
+    """Without a model to ask, every message simply goes through."""
+    return "CHAT"
 
 
 class NeedProject(RuntimeError):
@@ -98,7 +101,8 @@ def named_project(text, names):
 
 
 class Valve:
-    def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None, files_dir=None):
+    def __init__(self, store, adapters, workspaces, tests=None, limit=2, environment=None, files_dir=None,
+                 intent=chat, journal=None):
         self.store, self.adapters, self.workspaces = store, adapters, workspaces
         self.tests = tests or {}  # repo name -> test command
         self.environment = environment  # path to a note about your setup
@@ -106,6 +110,9 @@ class Valve:
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.pending = {}  # thread_id -> action waiting to hear which project
+        self.intent, self.journal = intent, journal
+        self.reading = defaultdict(asyncio.Lock)  # keeps quick messages in order
+        self.doing = {}  # thread_id -> the latest step reported
         self.files_dir = Path(files_dir or tempfile.mkdtemp())
         self.settle = 2.0  # seconds to gather messages before restarting a harness
         self.live = {}  # thread_id -> (harness, Steering) for a turn that can be steered
@@ -174,7 +181,48 @@ class Valve:
         self.queued.setdefault(thread_id, []).append(text)
         return [Reply(BOT, "📥 Got it. I'll pass that on next.", ack=True)]
 
-    async def steer(self, thread_id, text, files=()):
+    def log(self, **entry):
+        """Every reading and what you then did: the examples to improve it with."""
+        if self.journal:
+            with open(self.journal, "a") as journal:
+                journal.write(json.dumps({"at": int(time.time()), **entry}) + "\n")
+
+    async def _read(self, thread_id, text, running):
+        current = self.store.open_task(thread_id)
+        if running:
+            job = (current and current["title"]) or "the current request"
+            state = f"Running now: {self.doing.get(thread_id, 'working')[:200]} (job: {job})."
+        else:
+            state = "Nothing is running."
+        earlier = "; ".join(f"t-{t['id']:03d} {t['title'] or t['repo']}"
+                            for t in self.store.tasks(thread_id, 8)
+                            if not current or t["id"] != current["id"])
+        context = f"{state}\nEarlier tasks: {earlier or 'none'}."
+        async with self.reading[thread_id]:
+            label = await self.intent(context, text)
+        self.log(thread=thread_id, context=context, text=text, label=label)
+        return label
+
+    async def interject(self, thread_id, text, files=()):
+        """A message while something runs. None if it has finished in the meantime."""
+        if not self.busy(thread_id):
+            return None
+        if thread_id not in self.live:
+            return self.queue(thread_id, text, files)
+        label = await self._read(thread_id, text, running=True)
+        if thread_id not in self.live:
+            return self.queue(thread_id, text, files) if self.busy(thread_id) else None
+        return await self.steer(thread_id, text, files, urgent=label == "INTERRUPT")
+
+    def hurry(self, thread_id):
+        """Stop the current step now and apply what was last sent."""
+        if thread_id not in self.live:
+            return [self._notice("That step already finished.")]
+        self.live[thread_id][1].interrupt()
+        self.log(thread=thread_id, outcome="stop now")
+        return [self._notice("🛑 Stopping that step.")]
+
+    async def steer(self, thread_id, text, files=(), urgent=False):
         """Hand a message to the harness while it works."""
         name, steering = self.live[thread_id]
         adapter, images = self.adapters[name], []
@@ -189,8 +237,12 @@ class Valve:
             paths = [f"/attach/{image.name}" for image in images]  # seen from the container
         else:
             paths = [str(image.relative_to(self.files_dir)) for image in images]
-        steering.add(text, paths)
-        return [Reply(BOT, f"📥 {self.label(name)} is taking that into account.", ack=True)]
+        steering.add(text, paths, urgent)
+        if urgent:
+            return [Reply(BOT, f"🛑 Stopping {self.label(name)} to take that in.", ack=True,
+                          urgent=True)]
+        return [Reply(BOT, f"📥 {self.label(name)} is taking that into account.", ack=True,
+                      stop_button=True)]
 
     async def _guard(self, thread_id, work, retry=None):
         """One action per thread at a time, cancellable with stop()."""
@@ -245,6 +297,11 @@ class Valve:
         key = self._key(thread_id, name)
         session_id = self.store.session(key, name)
         parts = []
+        report = progress
+
+        async def progress(line):
+            self.doing[thread_id] = line
+            await report(line)
         if session_id is None:
             parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD"))
             if name != DEFAULT:
@@ -312,7 +369,7 @@ class Valve:
                          steering, extra):
         """For a harness we can't write into: at the end of its current step, start it again
         with what you added, so a running command is never cut off and you get one reply."""
-        added, images = [], list(extra.pop("images", []))
+        added, images, halted = [], list(extra.pop("images", [])), False
 
         for attempt in range(100):
             full = prompt
@@ -323,6 +380,8 @@ class Valve:
                                   for step in steering.running.values())
                 full += ("\n\nThe user added something while you worked. Steps already done, "
                          "with their results; do not repeat them:\n" + done + cut_off +
+                         ("\nThe user stopped you: do not run the stopped step again unless "
+                          "they ask." if halted else "") +
                          "\nFinish the request with one reply. You must take what the user "
                          "added into account: follow corrections over the original request, and "
                          "include anything added.\nThe user added:\n" + "\n".join(added))
@@ -341,7 +400,7 @@ class Valve:
                 while True:
                     while not steering.inbox.empty():
                         items.append(steering.inbox.get_nowait())
-                    urgent = any(URGENT.match(item["text"]) for item in items)
+                    urgent = any(item.get("urgent") for item in items)
                     if run.done() or urgent or not steering.running:
                         break
                     await asyncio.wait({run}, timeout=0.2)
@@ -349,6 +408,10 @@ class Valve:
                     return run.result()  # too late to change; it runs as the next turn
                 for item in items:
                     steering.waiting.pop(item["id"], None)
+                    if item.get("urgent"):
+                        halted = True
+                    if not item["text"]:
+                        continue
                     added.append(item["text"])
                     images += [self.files_dir / p for p in item["images"]]
                 await progress("adapting to your new message")
@@ -380,11 +443,20 @@ class Valve:
         return [self._notice("\n".join(lines))]
 
     # --- actions ---
-    async def message(self, thread_id, text, progress=silent, files=()):
-        if self.busy(thread_id):
-            if thread_id in self.live:
-                return await self.steer(thread_id, text, files)
-            return self.queue(thread_id, text, files)
+    def _choices(self, thread_id, text):
+        """Up to three tasks to offer, any you named first."""
+        current = self.store.open_task(thread_id)
+        tasks = [t for t in self.store.tasks(thread_id, 20)
+                 if not current or t["id"] != current["id"]]
+        named = {int(n) for n in re.findall(r"\bt-0*(\d+)\b", text, re.IGNORECASE)}
+        tasks.sort(key=lambda t: t["id"] not in named)
+        return [(t["id"], f"t-{t['id']:03d} · {t['title'] or t['repo']}"[:80]) for t in tasks[:3]]
+
+    async def message(self, thread_id, text, progress=silent, files=(), read=True):
+        """read=False for hand-offs and buttons: send as it is, without judging it."""
+        replies = await self.interject(thread_id, text, files)
+        if replies is not None:
+            return replies
         files = list(files) + self.queued_files.pop(thread_id, [])
         retry = self.pending.pop(thread_id, None)
         if retry and self.active(thread_id) == DEFAULT:
@@ -400,18 +472,13 @@ class Valve:
             if NO.fullmatch(text):
                 return [self._notice(f"Staying with {self.label(self.active(thread_id))}.")]
 
-        wanted = RESUME.search(text)
-        if wanted:
-            number = int(wanted.group(1)) if wanted.group(1) else None
-            if self.active(thread_id) == DEFAULT:
-                return await self.resume(thread_id, number)
-            # Only another task's number is unambiguous; the harness judges the rest.
-            current = self.store.open_task(thread_id)
-            if number and not (current and current["id"] == number):
-                self.asked[thread_id] = f"t-{number:03d}"
-                return [Reply(BOT, f"t-{number:03d} isn't the task you're in. Do you want me to "
-                                   "route back to Hermes to pick it up?",
-                              route_back=f"t-{number:03d}")]
+        label = await self._read(thread_id, text, running=False) if read else "CHAT"
+        if self.busy(thread_id):  # something started while we were reading
+            return self.queue(thread_id, text, files)
+        if label == "RESUME" and self.active(thread_id) == DEFAULT and not files:
+            choices = self._choices(thread_id, text)
+            if choices:  # a harness checks its own items itself, so only Hermes offers these
+                return [Reply(BOT, "Pick an earlier task back up?", tasks=choices, original=text)]
 
         async def work():
             name = self.active(thread_id)
@@ -422,11 +489,8 @@ class Valve:
                 if match:
                     suggestion = (match.group(1).lower(), match.group(2))
                     reply = SUGGESTION.sub("", reply).strip() or "This is work for another harness."
-            project = named_project(text, self.workspaces.names())
-            if name == DEFAULT and not suggestion and project and WORK.search(text):
-                target = "codex" if re.search(r"\breview\b", text, re.IGNORECASE) else "opencode"
-                suggestion = (target, text)
-                reply = f"That's a job for {self.label(target)}. It can open {project} itself."
+            if name == DEFAULT and not suggestion and label in ("CODE", "REVIEW"):
+                suggestion = ("codex" if label == "REVIEW" else "opencode", text)
             if suggestion and reply == "This is work for another harness.":
                 reply = f"That's a job for {self.label(suggestion[0])}."
             route_back = None
@@ -448,10 +512,6 @@ class Valve:
 
     async def _ensure_task(self, thread_id, text=None):
         """The thread's task folder. A project named in the request wins."""
-        mention = re.search(r"\bt-0*(\d+)\b", text or "", re.IGNORECASE)
-        earlier = mention and self.store.task(thread_id, int(mention.group(1)))
-        if earlier and earlier["base"] is not None:
-            return self._reopen(thread_id, earlier)
         names = self.workspaces.names()
         repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
                 or (names[0] if len(names) == 1 else None))

@@ -186,8 +186,21 @@ not get a reply of its own. Every harness does this, one of two ways:
 - **Can take it mid-turn** (OpenCode): it reads the message between tool calls.
 - **Cannot** (Hermes, Codex, OpenHands): Switchboard lets the running step
   finish, then starts the harness again with your request, what you added and the
-  results of the steps already done. A message starting with "stop", "cancel" or
-  "abort" interrupts at once.
+  results of the steps already done.
+
+## Reading intent
+
+```mermaid
+flowchart TD
+    A[Your message] --> B["The local model reads it, knowing what is running<br/>and your earlier tasks"]
+    B -->|chat or addition| C[Goes to the harness]
+    B -->|earlier task or new coding job| D[A button: you confirm]
+    B -->|urgent stop| E[The current step is cut short]
+```
+
+The label is one of chat, code, review, resume, add or interrupt. If the model
+can't be asked, the message goes through unchanged. Each reading, and the button
+you press, is logged to `intent.jsonl` in the data folder.
 
 A harness moves to the first way when its bridge is written; nothing else changes.
 

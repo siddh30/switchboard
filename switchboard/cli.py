@@ -39,8 +39,10 @@ async def handle(valve, thread, line):
     replies = list(replies)
     for reply in replies:
         if reply.then:  # the list grows while we walk it, so the answer is printed too
-            replies += await valve.message(thread, reply.then, progress=show)
+            replies += await valve.message(thread, reply.then, progress=show, read=False)
         print(f"[{valve.label(reply.speaker)}] {reply.text}")
+        for number, title in reply.tasks or []:
+            print(f"  (/resume {number} for {title})")
         if reply.route_back:
             print("  (say yes to check with Hermes, or no to stay)")
         if reply.suggestion:

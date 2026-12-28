@@ -129,6 +129,59 @@ class RouteBack(discord.ui.View):
         return callback
 
 
+class PickTask(discord.ui.View):
+    """It sounded like an earlier task. Only you switch."""
+
+    def __init__(self, bot, tasks, original):
+        super().__init__(timeout=3600)
+        self.bot, self.original = bot, original
+        for number, title in tasks:
+            button = discord.ui.Button(label=title, style=discord.ButtonStyle.primary)
+            button.callback = self.choose(number)
+            self.add_item(button)
+        button = discord.ui.Button(label="Just send my message",
+                                   style=discord.ButtonStyle.secondary)
+        button.callback = self.choose(None)
+        self.add_item(button)
+
+    def choose(self, number):
+        async def callback(interaction):
+            if interaction.user.id not in self.bot.allowed_users:
+                await interaction.response.send_message("Not allowed.", ephemeral=True)
+                return
+            self.stop()
+            await interaction.response.edit_message(view=None)
+            valve, key = self.bot.valve, str(interaction.channel.id)
+            valve.log(thread=key, text=self.original,
+                      outcome=f"picked t-{number:03d}" if number else "just send")
+            if number:
+                await self.bot.perform(interaction.channel, "Resuming",
+                                       lambda p: valve.resume(key, number))
+            else:
+                await self.bot.perform(
+                    interaction.channel, f"{valve.label(valve.active(key))} working",
+                    lambda p: valve.message(key, self.original, p, read=False))
+
+        return callback
+
+
+class StopNow(discord.ui.View):
+    """Your message waits for the current step. This cuts the step short."""
+
+    def __init__(self, bot):
+        super().__init__(timeout=600)
+        self.bot = bot
+
+    @discord.ui.button(label="Stop now", style=discord.ButtonStyle.danger)
+    async def now(self, interaction, _):
+        if interaction.user.id not in self.bot.allowed_users:
+            await interaction.response.send_message("Not allowed.", ephemeral=True)
+            return
+        self.stop()
+        reply = self.bot.valve.hurry(str(interaction.channel.id))[0]
+        await interaction.response.edit_message(content=reply.text, view=None)
+
+
 class Switchboard(discord.Client):
     def __init__(self, valve, users, channels):
         intents = discord.Intents.default()
@@ -178,6 +231,8 @@ class Switchboard(discord.Client):
             harness, task_text = reply.suggestion
             await channel.send(f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
                                view=Offer(self, harness, task_text))
+        if reply.tasks:
+            await channel.send("Choose one:", view=PickTask(self, reply.tasks, reply.original))
         if reply.route_back:
             await channel.send("Route back to Hermes?", view=RouteBack(self, reply.route_back))
 
@@ -222,7 +277,8 @@ class Switchboard(discord.Client):
         for reply in replies:
             if reply.then:
                 await self.perform(channel, f"{self.valve.label(self.valve.active(key))} working",
-                                   lambda p, text=reply.then: self.valve.message(key, text, p))
+                                   lambda p, text=reply.then:
+                                   self.valve.message(key, text, p, read=False))
 
     async def on_message(self, message):
         if message.author.bot or message.webhook_id:
@@ -251,11 +307,15 @@ class Switchboard(discord.Client):
             except (discord.HTTPException, OSError) as error:
                 await self.post(message.channel, Reply(BOT, f"⚠️ Couldn't read that file: {error}"))
                 return
-        if self.valve.busy(key):
-            for reply in await self.valve.message(key, text, files=files):
+        replies = await self.valve.interject(key, text, files)
+        if replies is not None:
+            for reply in replies:
                 if reply.ack:  # no message of its own; the answer will reflect it
                     try:
-                        await message.add_reaction("👀")
+                        await message.add_reaction("🛑" if reply.urgent else "👀")
+                        if reply.stop_button:
+                            await message.channel.send("-# Applies after this step.",
+                                                       view=StopNow(self), delete_after=600)
                         continue
                     except discord.HTTPException:
                         pass

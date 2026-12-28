@@ -14,6 +14,8 @@ def build_valve():
     from .valve import Valve
     from .workspace import Workspaces
 
+    from . import intent
+
     data = Path(os.getenv("SWITCHBOARD_DATA", "~/.local/share/switchboard")).expanduser()
     data.mkdir(parents=True, exist_ok=True)
     tests_file = data / "tests.json"
@@ -21,4 +23,5 @@ def build_valve():
     return Valve(
         Store(str(data / "switchboard.db")), real_adapters(data),
         Workspaces(os.getenv("SWITCHBOARD_PROJECTS", "~/projects/switchboard"), data), tests,
-        environment=data / "environment.md", files_dir=data / "files")
+        environment=data / "environment.md", files_dir=data / "files",
+        intent=intent.read, journal=data / "intent.jsonl")

@@ -30,11 +30,18 @@ class Steering:
         self.inbox, self.waiting, self.count = asyncio.Queue(), {}, 0
         self.running, self.finished = {}, []  # steps under way; (step, result) once done
 
-    def add(self, text, images=()):
+    def add(self, text, images=(), urgent=False):
         self.count += 1
-        item = {"type": "steer", "id": self.count, "text": text, "images": list(images)}
+        item = {"type": "steer", "id": self.count, "text": text, "images": list(images),
+                "urgent": urgent}
         self.waiting[self.count] = item  # until the harness acknowledges it
         self.inbox.put_nowait(item)
+
+    def interrupt(self):
+        """Cut the current step short; carries no new text."""
+        self.count += 1
+        self.inbox.put_nowait({"type": "interrupt", "id": self.count, "text": "", "images": [],
+                               "urgent": True})
 
     def started(self, key, label):
         self.running[key] = label

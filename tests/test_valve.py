@@ -148,12 +148,19 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SUGGEST", reply.text)
         self.assertEqual(self.valve.active(T), "hermes")
 
-    async def test_offers_a_transfer_even_if_the_model_misses_it(self):
-        self.a["hermes"].reply = "What is the path to your repo?"
-        reply = (await self.valve.message(T, "Can you help me fix tests in my demo repo"))[0]
-        self.assertEqual(reply.suggestion[0], "opencode")
-        self.assertNotIn("path", reply.text)
-        self.assertIsNone((await self.valve.message(T, "what is in my demo repo?"))[0].suggestion)
+    def reads(self, **labels):
+        """Stand in for the model: label messages containing a word."""
+        async def intent(context, text):
+            return next((label for word, label in labels.items() if word in text), "CHAT")
+
+        self.valve.intent = intent
+
+    async def test_offers_a_transfer_when_the_message_asks_for_code(self):
+        self.reads(fix="CODE")
+        self.a["hermes"].reply = "Sure."
+        reply = (await self.valve.message(T, "fix the tests in demo"))[0]
+        self.assertEqual(reply.suggestion, ("opencode", "fix the tests in demo"))
+        self.assertIsNone((await self.valve.message(T, "what did you review?"))[0].suggestion)
 
     async def test_a_handed_over_task_starts_straight_away(self):
         await self.valve.choose_repo(T, "demo")
@@ -182,7 +189,8 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.valve.active(T), "opencode")
         self.assertEqual(self.valve.store.session(f"{T}#{first}", "opencode"), session)
 
-    async def test_only_hermes_picks_a_task_back_up(self):
+    async def test_only_hermes_offers_earlier_tasks_and_you_choose(self):
+        self.reads(licence="RESUME")
         await self.valve.choose_repo(T, "demo")
         await self.valve.transfer(T, "opencode")
         await self.valve.message(T, "work")
@@ -190,15 +198,14 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.task_complete(T)
         await self.valve.choose_repo(T, "demo")
         await self.valve.transfer(T, "codex")
-        reply = (await self.valve.message(T, f"pick back up t-{first:03d}"))[0]
-        self.assertIn("route back to Hermes", reply.text)
-        self.assertEqual(self.valve.active(T), "codex")  # asked, not switched
-        inside = (await self.valve.message(T, "continue the task, resume the last step"))[0]
-        self.assertEqual(inside.speaker, "codex")
+        inside = (await self.valve.message(T, "the licence item"))[0]
+        self.assertEqual((inside.speaker, inside.tasks), ("codex", None))
         await self.valve.reset_harness(T)
-        await self.valve.message(T, f"pick back up t-{first:03d}")
-        self.assertEqual((self.valve.active(T), self.valve.store.open_task(T)["id"]),
-                         ("opencode", first))
+        offer = (await self.valve.message(T, "back to the licence"))[0]
+        self.assertEqual(offer.tasks[0][0], first)
+        self.assertEqual(self.valve.active(T), "hermes")  # offered, not switched
+        sent = (await self.valve.message(T, "back to the licence", read=False))[0]
+        self.assertEqual(sent.speaker, "hermes")
 
     async def test_unrelated_request_asks_before_going_to_hermes(self):
         await self.valve.choose_repo(T, "demo")
@@ -307,6 +314,26 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(turn, 5)
         self.assertTrue(finished)
         self.assertIn("result: slept fine", calls[1])
+
+    async def test_an_urgent_message_cuts_a_running_step_short(self):
+        self.valve.settle = 0
+        self.reads(wrong="INTERRUPT")
+        adapter = self.a["hermes"]
+        normal, calls = adapter.run, []
+
+        async def stuck(session_id, prompt, *args, steps=None, **files):
+            calls.append(prompt)
+            if len(calls) == 1:
+                steps.started("1", "rm -rf build")
+                await asyncio.sleep(60)
+            return await normal(session_id, prompt, *args, **files)
+
+        adapter.run = stuck
+        turn = asyncio.ensure_future(self.valve.message(T, "clean up"))
+        await asyncio.sleep(0.01)
+        self.assertTrue((await self.valve.message(T, "wrong folder!"))[0].urgent)
+        await asyncio.wait_for(turn, 5)
+        self.assertIn("do not run the stopped step again", calls[1])
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")

@@ -1,7 +1,8 @@
 """Runs inside the task container: one OpenCode turn that can take more instructions.
 
 stdin, one JSON object per line:  {"type": "prompt", "text", "session", "images"}
-                                  {"type": "steer", "id", "text", "images"}
+                                  {"type": "steer", "id", "text", "images", "urgent"}
+                                  {"type": "interrupt", "id"}
 stdout, one JSON object per line: session, progress, steered, reply, error
 """
 
@@ -20,6 +21,8 @@ import urllib.request
 PASSWORD = secrets.token_urlsafe(24)  # containers share the host network
 AUTH = "Basic " + base64.b64encode(f"opencode:{PASSWORD}".encode()).decode()
 lock = threading.Lock()
+urgent = []  # instructions to send as soon as the stopped turn returns
+STOPPED = "\n(I stopped you. Do not run the stopped step again unless I ask.)"
 
 
 def emit(kind, **fields):
@@ -86,7 +89,12 @@ def listen(base, session):
     for line in sys.stdin:
         message = json.loads(line)
         try:
-            call(f"{base}/session/{session}/prompt_async", {"parts": parts(message)})
+            if message.get("urgent"):
+                text = message.get("text") or "Stop that and follow my latest message."
+                urgent.append({**message, "text": text + STOPPED})
+                call(f"{base}/session/{session}/abort", {})
+            else:
+                call(f"{base}/session/{session}/prompt_async", {"parts": parts(message)})
         except OSError:
             continue  # not acknowledged, so Switchboard runs it as the next turn
         emit("steered", id=message["id"])
@@ -100,11 +108,20 @@ def main():
         emit("session", id=session)
         threading.Thread(target=watch, args=(base, session), daemon=True).start()
         threading.Thread(target=listen, args=(base, session), daemon=True).start()
-        answer = call(f"{base}/session/{session}/message", {"parts": parts(first)}, timeout=None)
-        # An instruction that landed as the turn ended starts another; let it finish.
-        time.sleep(1)
-        while call(f"{base}/session/status").get(session, {}).get("type") == "busy":
+        message, answer = first, None
+        while message:
+            try:
+                answer = call(f"{base}/session/{session}/message", {"parts": parts(message)},
+                              timeout=None)
+            except OSError:
+                if not urgent:
+                    raise
+            # An instruction that landed as the turn ended starts another; let it finish.
             time.sleep(1)
+            while (not urgent and
+                   call(f"{base}/session/status").get(session, {}).get("type") == "busy"):
+                time.sleep(1)
+            message = urgent.pop(0) if urgent else None
         messages = call(f"{base}/session/{session}/message")
         if messages and messages[-1]["info"]["role"] == "assistant":
             answer = messages[-1]
