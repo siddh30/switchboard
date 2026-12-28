@@ -322,13 +322,14 @@ class Valve(MidTurn, Turns, Tasks):
 
         return await self._guard(thread_id, work)
 
-    async def move_thread(self, thread_id, new_id):
-        """Carry on in a new, empty thread: project and tasks move, conversations don't."""
+    async def reset_thread(self, thread_id):
+        """Every harness starts over in this thread. Project, tasks and files stay."""
         async def work():
-            self.store.move_chat(thread_id, new_id)
+            self.store.forget_chat(thread_id)
             attachments.discard(self.shelf(thread_id, DEFAULT))
-            return [self._notice("🧹 Fresh start: every harness begins a new conversation. Your "
-                                 "project, tasks, files and branches came with you.")]
+            self.store.set_thread(thread_id, "active", DEFAULT)
+            return [self._notice("🧹 Fresh start: every harness begins a new conversation. "
+                                 "Project, tasks, files and branches are unchanged.")]
 
         return await self._guard(thread_id, work)
 

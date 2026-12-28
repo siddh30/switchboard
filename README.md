@@ -89,7 +89,7 @@ sequenceDiagram
 | `/repo name:<project> [new:True]` | Choose or create the project for this thread |
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
 | `/reset-session` | Forget the open harness's conversation; files stay |
-| `/reset-thread` | Every harness starts over in a fresh thread; this one is closed, nothing is deleted |
+| `/reset-thread` | Every harness starts over and the thread's messages are deleted, pinned ones excepted (asks first) |
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/resume [task:N]` | Pick a task back up with its harness conversation; no number lists tasks |
 | `/reset-harness` | Return to Hermes, sending nothing |

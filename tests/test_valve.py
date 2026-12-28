@@ -5,8 +5,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import discord
-
 from switchboard import bot
 from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
                                   Steering)
@@ -447,29 +445,32 @@ class ButtonTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(bot.StopNow(client).is_persistent())
 
 
-class FreshThreadTest(unittest.IsolatedAsyncioTestCase):
-    async def test_tasks_move_and_conversations_stay_behind(self):
+class ResetThreadTest(unittest.IsolatedAsyncioTestCase):
+    async def test_forgets_every_harness_and_keeps_tasks_and_pins(self):
         store = Store()
         adapters = {"hermes": Fake("hermes", sandboxed=False), "opencode": Fake("opencode")}
         valve = Valve(store, adapters, FakeSpaces(), files_dir=tempfile.mkdtemp())
+        await valve.message("1", "hi")
         await valve.choose_repo("1", "demo")
         await valve.transfer("1", "opencode")
         await valve.message("1", "fix it")
         task = store.open_task("1")["id"]
-        new = mock.AsyncMock(id=2, mention="<#2>")
-        parent = mock.MagicMock(spec=discord.TextChannel)
-        parent.create_thread = mock.AsyncMock(return_value=new)
-        thread = mock.MagicMock(id=1)
-        thread.parent = parent
+
+        def message(pinned=False, system=False):
+            return mock.Mock(pinned=pinned, is_system=mock.Mock(return_value=system))
+
+        messages = [message(), message(pinned=True), message(system=True)]
+        deleted = []
+
+        async def purge(limit, check):
+            deleted.extend(m for m in messages if check(m))
+
         client = bot.Switchboard(valve, {1}, set())
-        self.assertIn("<#2>", await client.fresh_thread(thread, None))
-        self.assertEqual(store.open_task("2")["id"], task)
-        self.assertEqual(store.thread("2")["repo"], "demo")
-        self.assertEqual(valve.active("2"), "hermes")
-        self.assertIsNone(store.open_task("1"))
+        self.assertIn("Fresh start", await client.reset_thread(mock.Mock(id=1, purge=purge)))
+        self.assertEqual(deleted, messages[:1])
+        self.assertEqual(valve.active("1"), "hermes")
+        self.assertEqual((store.open_task("1")["id"], store.thread("1")["repo"]), (task, "demo"))
         self.assertEqual(store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
-        thread.purge.assert_not_called()
-        thread.delete.assert_not_called()
 
 
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
