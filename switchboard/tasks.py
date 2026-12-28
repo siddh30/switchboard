@@ -3,7 +3,7 @@
 import re
 
 from . import files as attachments
-from .prompts import DEFAULT, SUGGESTION
+from .prompts import CHECK_IN, DEFAULT, SUGGESTION
 from .replies import Reply, silent
 
 
@@ -191,8 +191,10 @@ class Tasks:
             self.store.set_base(empty["id"], None)
         self._use(thread_id, project)
         await self._ensure_task(thread_id)
-        # A new folder means a new conversation, so say what the answer refers to.
+        # A new folder means a new conversation, which has to make sense on its own.
         request = waiting.get("request")
-        return (f"You were just asked which project to use; you are now in {project}.\n"
-                + (f"Request: {request}\n" if request else "")
-                + f"The user answered: {text}")
+        if request:
+            return f"{request}\n(Project: {project}. The user added: {text})"
+        if len(text.split()) <= 4:  # only the project's name, nothing to do yet
+            return CHECK_IN.format(repo=project)
+        return text

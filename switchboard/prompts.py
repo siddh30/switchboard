@@ -36,7 +36,8 @@ NO_PROJECT = ("You have just been handed this conversation. No project is chosen
               "empty folder. Projects: {projects}. ")
 DO_IT = ("The user's request: {request}\nIf you can tell where the work is, do it now. Only if "
          "you cannot, ask which project, in one sentence.")
-WHAT_NEXT = ("In one sentence, ask what to work on. Do not ask for a project. Do not use tools.")
+WHAT_NEXT = ("In one sentence, ask what to work on. Do not mention or ask for a project. Do not "
+             "use tools.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "

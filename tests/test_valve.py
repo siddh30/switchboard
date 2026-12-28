@@ -160,8 +160,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Only if you cannot, ask which project", asked)
         await self.valve.message(T, "the demo one")
         self.assertEqual(self.store.thread(T)["repo"], "demo")
-        self.assertIn("Request: Remove the footer", self.a["opencode"].prompts[-1][1])
-        self.assertIn("you are now in demo", self.a["opencode"].prompts[-1][1])
+        self.assertIn("Remove the footer\n(Project: demo.", self.a["opencode"].prompts[-1][1])
         self.assertEqual([t["repo"] for t in self.store.tasks(T)], ["demo"])
 
     async def test_the_harness_speaks_even_with_nothing_to_go_on(self):
