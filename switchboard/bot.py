@@ -220,33 +220,6 @@ class Approve(discord.ui.View):
         return callback
 
 
-class ConfirmReset(discord.ui.View):
-    """Deleted messages can't be brought back, so ask first."""
-
-    def __init__(self, bot):
-        super().__init__(timeout=60)
-        self.bot = bot
-
-    @discord.ui.button(label="Reset and delete messages", style=discord.ButtonStyle.danger)
-    async def reset(self, interaction, _):
-        if interaction.user.id not in self.bot.allowed_users:
-            await interaction.response.send_message("Not allowed.", ephemeral=True)
-            return
-        self.stop()
-        await interaction.response.edit_message(
-            content="Resetting... deleting messages can take a while.", view=None)
-        result = await self.bot.reset(interaction.channel)
-        try:  # Discord stops allowing this edit after 15 minutes
-            await interaction.edit_original_response(content=result)
-        except discord.HTTPException:
-            log.info("the reset finished too late to report")
-
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
-    async def cancel(self, interaction, _):
-        self.stop()
-        await interaction.response.edit_message(content="Nothing was changed.", view=None)
-
-
 class Switchboard(discord.Client):
     def __init__(self, valve, users, channels, review=None):
         intents = discord.Intents.default()
@@ -256,7 +229,6 @@ class Switchboard(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.review = review
         self.notices = []
-        self.clearing = set()  # chats whose messages are being deleted
         self._register()
 
     def listening(self, channel):
@@ -358,42 +330,30 @@ class Switchboard(discord.Client):
         if reply.route_back:
             await self.ask(channel, "Route back to Hermes?", "back", reply.route_back)
 
-    async def reset(self, channel):
-        """Forget the conversation, then take its messages off the screen."""
-        key = str(channel.id)
-        if key in self.clearing:
-            return "Already clearing this chat. Let it finish."
-        if self.valve.busy(key):
+    async def fresh_thread(self, thread, user):
+        """Open an empty thread of the same name and close this one. Nothing is deleted."""
+        parent = thread.parent
+        if not isinstance(parent, discord.TextChannel):
+            return "I can only do that for a thread in a text channel."
+        if self.valve.busy(str(thread.id)):
             return "Still working on your last request. /stop it first. Nothing was changed."
-        self.clearing.add(key)
         try:
-            reply = (await self.valve.reset_session(key))[0]
-            problem = await self.clear_messages(channel)
-        except discord.HTTPException as error:
-            problem = f"Some messages could not be deleted: {error}"
-        finally:
-            self.clearing.discard(key)
-        if self.valve.store.thread(key)["status_message_id"]:
-            await self.update_status(channel)
-        return f"{reply.text}\n{problem}".strip()
+            new = await parent.create_thread(name=thread.name, type=thread.type)
+            await new.add_user(user)
+        except discord.Forbidden:
+            return (f"I need permission to create threads in #{parent.name}. "
+                    "Nothing was changed.")
+        reply = (await self.valve.move_thread(str(thread.id), str(new.id)))[0]
+        await new.send(reply.text)
+        return f"Carry on in {new.mention}."
 
-    async def clear_messages(self, channel):
-        """Delete everything but pinned messages. Returns what stopped a full clear."""
-        problem = "In a DM, Discord only lets me delete my own messages."
-        if not isinstance(channel, discord.DMChannel):
-            try:
-                await channel.purge(limit=None, check=lambda m: not m.pinned)
-                return ""
-            except discord.Forbidden:
-                problem = ("I only removed my own messages. To clear everything, give my role "
-                           "the Manage Messages and Read Message History permissions.")
-        async for message in channel.history(limit=None):
-            if message.author == self.user and not message.pinned:
-                try:
-                    await message.delete()
-                except discord.NotFound:
-                    pass  # already gone
-        return problem
+    async def archive(self, thread):
+        """Archive a thread. Returns False if Discord doesn't let me."""
+        try:
+            await thread.edit(archived=True)
+            return True
+        except discord.Forbidden:
+            return False
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
@@ -524,15 +484,27 @@ class Switchboard(discord.Client):
             await self.command(interaction, "Resetting", lambda key, p: valve.reset_harness(key))
 
         async def reset_session(interaction: discord.Interaction):
+            await self.command(interaction, "Resetting session",
+                               lambda key, p: valve.reset_session(key))
+
+        async def reset_thread(interaction: discord.Interaction):
             if interaction.user.id not in self.allowed_users:
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
-            where = ("this DM (my messages only)"
-                     if isinstance(interaction.channel, discord.DMChannel)
-                     else f"#{interaction.channel.name}")
-            await interaction.response.send_message(
-                f"Every harness forgets this conversation, and all messages in {where} except "
-                "pinned ones are deleted for good.", view=ConfirmReset(self), ephemeral=True)
+            thread = interaction.channel
+            if not isinstance(thread, discord.Thread):
+                await interaction.response.send_message(
+                    "/reset-thread works inside a server thread. /reset-session resets the "
+                    "conversation here.", ephemeral=True)
+                return
+            await interaction.response.defer()
+            result = await self.fresh_thread(thread, interaction.user)
+            await interaction.followup.send(result)
+            # Closed last: posting in an archived thread would open it again.
+            if result.startswith("Carry on") and not await self.archive(thread):
+                await interaction.followup.send(
+                    "I couldn't close this thread. Close it yourself, or give my role "
+                    "Manage Threads.", ephemeral=True)
 
         async def new_task(interaction: discord.Interaction):
             await self.command(interaction, "New task", lambda key, p: valve.new_task(key))
@@ -562,7 +534,8 @@ class Switchboard(discord.Client):
 
         self._add("task-complete", "Publish the branch and return to Hermes", task_complete)
         self._add("reset-harness", "Return to Hermes without a summary", reset_harness)
-        self._add("reset-session", "Start every harness over and delete the messages here", reset_session)
+        self._add("reset-session", "Forget the open harness's conversation", reset_session)
+        self._add("reset-thread", "Fresh thread for every harness; this one is closed", reset_thread)
         self._add("new-task", "Start a new task in this harness", new_task)
         self._add("resume", "Pick an earlier task back up (no number lists them)", resume)
         self._add("repo", "Choose or create the project for this thread", repo)

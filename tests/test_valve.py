@@ -137,6 +137,15 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.open_task(T))
         self.assertIsNotNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
 
+    async def test_reset_session_forgets_only_the_open_harness(self):
+        await self.valve.message(T, "hi")
+        await self.code()
+        await self.valve.message(T, "fix")
+        await self.valve.reset_session(T)
+        self.assertIsNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
+        self.assertIsNotNone(self.store.session(T, "hermes"))
+        self.assertEqual(self.valve.active(T), "opencode")
+
     async def test_unreachable_harness_leaves_pipe_alone(self):
         self.a["codex"].up = False
         await self.valve.choose_repo(T, "demo")
@@ -438,62 +447,29 @@ class ButtonTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(bot.StopNow(client).is_persistent())
 
 
-class ResetTest(unittest.IsolatedAsyncioTestCase):
-    async def test_forgets_every_harness_and_clears_all_but_pins(self):
+class FreshThreadTest(unittest.IsolatedAsyncioTestCase):
+    async def test_tasks_move_and_conversations_stay_behind(self):
         store = Store()
         adapters = {"hermes": Fake("hermes", sandboxed=False), "opencode": Fake("opencode")}
         valve = Valve(store, adapters, FakeSpaces(), files_dir=tempfile.mkdtemp())
-        await valve.message("1", "hi")
         await valve.choose_repo("1", "demo")
         await valve.transfer("1", "opencode")
         await valve.message("1", "fix it")
-        store.set_session("12", "hermes", "someone-else")
-
-        class Message:
-            def __init__(self, pinned):
-                self.pinned = pinned
-
-        class Channel:
-            id, messages = 1, [Message(False), Message(True)]
-
-            async def purge(self, limit, check):
-                self.messages = [m for m in self.messages if not check(m)]
-
-        client, channel = bot.Switchboard(valve, {1}, set()), Channel()
-        self.assertIn("Fresh start", await client.reset(channel))
-        self.assertEqual([m.pinned for m in channel.messages], [True])
-        self.assertEqual(valve.active("1"), "hermes")
-        self.assertEqual(store.db.execute("SELECT thread_id FROM sessions").fetchall()[0][0], "12")
-        self.assertIsNotNone(store.open_task("1"))
-
-
-class DirectMessageResetTest(unittest.IsolatedAsyncioTestCase):
-    async def test_skips_messages_already_gone_and_refuses_a_second_run(self):
-        client = bot.Switchboard(Valve(Store(), {}, FakeSpaces()), {1}, set())
-        deleted, second = [], []
-
-        class Message:
-            pinned, author = False, None
-
-            def __init__(self, gone):
-                self.gone = gone
-
-            async def delete(self):
-                second.append(await client.reset(channel))
-                if self.gone:
-                    raise discord.NotFound(mock.Mock(status=404, reason="Not Found"), "gone")
-                deleted.append(self)
-
-        async def history(limit):
-            for message in (Message(True), Message(False)):
-                yield message
-
-        channel = mock.MagicMock(spec=discord.DMChannel, id=1, history=history)
-        with mock.patch.object(bot.Switchboard, "user", None):
-            result = await client.reset(channel)
-        self.assertNotIn("could not", result)
-        self.assertEqual(len(deleted), 1)
-        self.assertIn("Already clearing", second[0])
+        task = store.open_task("1")["id"]
+        new = mock.AsyncMock(id=2, mention="<#2>")
+        parent = mock.MagicMock(spec=discord.TextChannel)
+        parent.create_thread = mock.AsyncMock(return_value=new)
+        thread = mock.MagicMock(id=1)
+        thread.parent = parent
+        client = bot.Switchboard(valve, {1}, set())
+        self.assertIn("<#2>", await client.fresh_thread(thread, None))
+        self.assertEqual(store.open_task("2")["id"], task)
+        self.assertEqual(store.thread("2")["repo"], "demo")
+        self.assertEqual(valve.active("2"), "hermes")
+        self.assertIsNone(store.open_task("1"))
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+        thread.purge.assert_not_called()
+        thread.delete.assert_not_called()
 
 
 class ReviewTest(unittest.IsolatedAsyncioTestCase):

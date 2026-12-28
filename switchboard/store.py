@@ -62,11 +62,17 @@ class Store:
                         (thread_id, harness))
         self.db.execute("DELETE FROM notes WHERE thread_id=? AND harness=?", (thread_id, harness))
 
-    def forget_chat(self, thread_id):
-        """Every harness conversation, note and open question of a chat, task ones included."""
+    def move_chat(self, old, new):
+        """Project and tasks go to the new chat; every conversation is left behind."""
+        repo = self.thread(old)["repo"]
+        self.set_thread(new, "repo", repo)
+        self.join(new)
+        self.db.execute("UPDATE tasks SET thread_id=? WHERE thread_id=?", (new, old))
         for table in ("sessions", "notes", "state"):
             self.db.execute(f"DELETE FROM {table} WHERE thread_id=? OR thread_id LIKE ?",
-                            (thread_id, f"{thread_id}#%"))
+                            (old, f"{old}#%"))
+        self.set_thread(old, "active", "hermes")
+        self.set_thread(old, "repo", None)
 
     def add_note(self, thread_id, harness, text):
         self.db.execute("INSERT INTO notes VALUES (?, ?, ?)", (thread_id, harness, text))
