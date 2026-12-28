@@ -40,13 +40,16 @@ class Tasks:
             self._park(thread_id)
             self.store.set_thread(thread_id, "repo", repo)
 
-    async def _ensure_task(self, thread_id, text=None):
+    async def _ensure_task(self, thread_id, text=None, ask_later=False):
         """The thread's task folder. A project named in the request wins."""
         names = self.workspaces.names()
         repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
                 or (names[0] if len(names) == 1 else None))
         if not repo and "scratch" in names and re.search(r"(~|/home/\w+|/Users/\w+)/", text or ""):
             repo = "scratch"  # work on a path outside the projects
+        if not repo and ask_later and "scratch" in names:
+            repo = "scratch"  # somewhere to wait while the harness asks
+            self.store.put(thread_id, "unchosen", {"request": text})
         if not repo:
             raise NeedProject()
         self._use(thread_id, repo)
@@ -174,3 +177,19 @@ class Tasks:
             return [self._notice(f"📁 Project: {name}" + (f" · tests: {test}" if test else ""))]
 
         return await self._guard(thread_id, work)
+
+    async def _settle_project(self, thread_id, text):
+        """The first message after the harness asked. A project named there is opened.
+
+        Returns the text to send, with the request it was handed if the project changed."""
+        waiting = self.store.take(thread_id, "unchosen")
+        project = named_project(text, self.workspaces.names()) if waiting else None
+        if not project or project == self.store.thread(thread_id)["repo"]:
+            return text
+        empty = self.store.open_task(thread_id)
+        if empty:  # the placeholder never held work, so keep it out of your task list
+            self.store.set_base(empty["id"], None)
+        self._use(thread_id, project)
+        await self._ensure_task(thread_id)
+        request = waiting.get("request")
+        return f"Request: {request}\nThe user then said: {text}" if request else text

@@ -11,7 +11,8 @@ from pathlib import Path
 
 from . import files as attachments
 from .midturn import MidTurn
-from .prompts import CHECK_HERMES, CHECK_IN, DEFAULT, SUGGESTION, SUMMARIZE
+from .prompts import (CHECK_HERMES, CHECK_IN, DEFAULT, DO_IT, NO_PROJECT, SUGGESTION, SUMMARIZE,
+                      WHAT_NEXT)
 from .replies import BOT, Reply, silent
 from .tasks import NeedProject, Tasks, named_project
 from .turns import Turns
@@ -192,8 +193,10 @@ class Valve(MidTurn, Turns, Tasks):
                 return [Reply(BOT, "Pick an earlier task back up?", tasks=choices, original=text)]
 
         async def work():
-            name = self.active(thread_id)
-            reply = await self._turn(thread_id, name, text, progress, files)
+            name, request = self.active(thread_id), text
+            if name != DEFAULT and not text.startswith("You have just been"):
+                request = await self._settle_project(thread_id, text)
+            reply = await self._turn(thread_id, name, request, progress, files)
             suggestion = None
             if name == DEFAULT:
                 match = SUGGESTION.search(reply)
@@ -245,7 +248,7 @@ class Valve(MidTurn, Turns, Tasks):
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}. You're still with "
                                    f"{self.label(source)}.")
-            task = await self._ensure_task(thread_id, task_text)
+            task = await self._ensure_task(thread_id, task_text, ask_later=True)
         brief = "" if fresh else await self._brief(thread_id, source, progress, task_text)
         if fresh:
             self.store.drop_session(self._key(thread_id, target), target)
@@ -272,13 +275,15 @@ class Valve(MidTurn, Turns, Tasks):
             text = (f"🔀 Transferred to {self.label(target)} ({mode}) · {task['repo']} · "
                     f"t-{task['id']:03d}\nHermes is out until /task-complete.")
             notice = self._notice(f"{text}\n{brief}" if brief else text)
-            # The new harness speaks next: on the task you handed over, or to check in.
-            if task_text:
-                notice.then = task_text
-            elif brief:
-                notice.then = CHECK_IN.format(repo=task["repo"])
+            # The new harness always speaks next: on your request, or to ask what to do.
+            if self.store.get(thread_id, "unchosen"):
+                projects = ", ".join(n for n in self.workspaces.names() if n != "scratch")
+                notice.text = (f"🔀 Transferred to {self.label(target)} ({mode}).\n"
+                               "Hermes is out until /task-complete.")
+                notice.then = NO_PROJECT.format(projects=projects or "none") + (
+                    DO_IT.format(request=task_text) if task_text else WHAT_NEXT)
             else:
-                notice.text += f"\n{self.label(target)} is ready. What should it work on?"
+                notice.then = task_text or CHECK_IN.format(repo=task["repo"])
             return [notice]
 
         return await self._guard(thread_id, work, ["transfer", target, fresh, task_text],

@@ -74,6 +74,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         return (await self.valve.transfer(T, "opencode"))[0].text
 
     async def test_asks_and_carries_on_from_a_plain_answer(self):
+        self.spaces.names = lambda: ["demo", "spark-hub"]
         reply = (await self.valve.transfer(T, "opencode"))[0].text
         self.assertIn("Which project", reply)
         self.assertEqual(self.valve.active(T), "hermes")
@@ -81,6 +82,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.valve.active(T), "opencode")
 
     async def test_an_unrelated_answer_goes_to_hermes(self):
+        self.spaces.names = lambda: ["demo", "spark-hub"]
         await self.valve.transfer(T, "opencode")
         self.assertEqual((await self.valve.message(T, "never mind"))[0].speaker, "hermes")
         await self.valve.message(T, "demo")
@@ -148,6 +150,23 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.transfer(T, "opencode", task_text="Edit ~/projects/mini/hub/server.py")
         self.assertEqual(self.store.thread(T)["repo"], "scratch")
         self.assertEqual(self.valve.active(T), "opencode")
+
+    async def test_transfers_first_and_lets_the_harness_ask(self):
+        [notice] = await self.valve.transfer(T, "opencode", task_text="Remove the footer")
+        self.assertEqual(self.valve.active(T), "opencode")
+        await self.valve.message(T, notice.then, read=False)
+        asked = self.a["opencode"].prompts[-1][1]
+        self.assertIn("Remove the footer", asked)
+        self.assertIn("Only if you cannot, ask which project", asked)
+        await self.valve.message(T, "the demo one")
+        self.assertEqual(self.store.thread(T)["repo"], "demo")
+        self.assertIn("Request: Remove the footer", self.a["opencode"].prompts[-1][1])
+        self.assertEqual([t["repo"] for t in self.store.tasks(T)], ["demo"])
+
+    async def test_the_harness_speaks_even_with_nothing_to_go_on(self):
+        await self.valve.choose_repo(T, "demo")
+        [notice] = await self.valve.transfer(T, "opencode")
+        self.assertIn("ask what to do next", notice.then)
 
     async def test_unreachable_harness_leaves_pipe_alone(self):
         self.a["codex"].up = False
@@ -422,7 +441,9 @@ class RestartTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.valve().recover(), [])
 
     async def test_a_pending_project_question_survives(self):
-        await self.valve().transfer("1", "opencode")
+        first = self.valve()
+        first.workspaces.names = lambda: ["demo", "spark-hub"]
+        await first.transfer("1", "opencode")
         second = self.valve()
         await second.message("1", "the demo one")
         self.assertEqual(second.active("1"), "opencode")
