@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 INCOMING = Path(tempfile.gettempdir()) / f"switchboard-incoming-{os.getuid()}"
 NO_PINGS = discord.AllowedMentions.none()
 HARNESSES = {"opencode": "OpenCode", "codex": "Codex", "openhands": "OpenHands"}
+# Pictures for replies posted under a harness's name. Without one, Discord's default is used.
+AVATARS = {"opencode": "https://opencode.ai/web-app-manifest-512x512.png"}
 
 
 def ids(value):
@@ -370,7 +372,9 @@ class Switchboard(discord.Client):
                 extra["thread"] = channel
         for chunk in chunks(reply.text):
             if webhook:
-                await webhook.send(chunk, username=label, allowed_mentions=NO_PINGS, **extra)
+                picture = AVATARS.get(reply.speaker)
+                await webhook.send(chunk, username=label, allowed_mentions=NO_PINGS, **extra,
+                                   **({"avatar_url": picture} if picture else {}))
             elif reply.speaker == BOT:
                 await boxed(channel, chunk)
             else:
