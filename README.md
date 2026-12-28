@@ -32,6 +32,20 @@ flowchart LR
     classDef store fill:#e9ecef,stroke:#495057,color:#111
 ```
 
+## In Discord
+
+**The guide, pinned in a thread**
+
+![A thread with the pinned guide listing the agents and commands](docs/images/guide.png)
+
+**Hermes answers under its own name, with live progress above**
+
+![Hermes working, then replying in the thread](docs/images/transfer.png)
+
+**A message sent while OpenCode works is read mid-task**
+
+![OpenCode's progress log showing a new instruction being read, then its reply](docs/images/steering.png)
+
 ## Highlights
 
 - **One agent at a time.** You talk to it directly, and only you switch.
@@ -240,8 +254,7 @@ key's line from each host's `authorized_keys`.
   localhost. A harness can reach other services on that machine.
 - Messages pass through Discord, though the model itself is local.
 
-More detail: the [design](docs/design.md) and the original
-[build phases](docs/build-phases.md).
+More detail: the [design](docs/design.md) and the [build phases](docs/build-phases.md).
 
 Built with Claude Code.
 
