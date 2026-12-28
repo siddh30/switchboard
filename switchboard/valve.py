@@ -19,8 +19,9 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "the goal, decisions, anything the user asked to have remembered, what is done and "
              "what is left. Leave out routing, transfers and these instructions. Reply with the summary only. Do not use tools and do not add a "
              "SUGGEST line.")
-CHECK_IN = ("You have just been handed this conversation. In one or two sentences, say what you "
-            "understand and ask what to do next. Do not use tools.")
+CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
+            "{repo}. In one or two sentences, say what you understand and ask what to do next. "
+            "Do not use tools.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "
@@ -280,7 +281,7 @@ class Valve:
             if task_text:
                 notice.then = task_text
             elif brief:
-                notice.then = CHECK_IN
+                notice.then = CHECK_IN.format(repo=task["repo"])
             else:
                 notice.text += f"\n{self.label(target)} is ready. What should it work on?"
             return [notice]
