@@ -168,6 +168,22 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         [notice] = await self.valve.transfer(T, "opencode")
         self.assertIn("ask what to do next", notice.then)
 
+    async def test_reset_thread_keeps_older_tasks_for_hermes(self):
+        await self.code()
+        await self.valve.message(T, "add a parser")
+        old = self.store.open_task(T)["id"]
+        await self.valve.task_complete(T)
+        await self.code()
+        await self.valve.message(T, "add a licence")
+        new = self.store.open_task(T)["id"]
+        await self.valve.reset_thread(T)
+        self.assertIsNotNone(self.store.session(f"{T}#{old}", "opencode"))
+        self.assertIsNone(self.store.session(f"{T}#{new}", "opencode"))
+        await self.valve.message(T, "what have we done?")
+        told = self.a["hermes"].prompts[-1][1]
+        self.assertIn("add a parser", told)
+        self.assertIn("saved Opencode conversation", told)
+
     async def test_unreachable_harness_leaves_pipe_alone(self):
         self.a["codex"].up = False
         await self.valve.choose_repo(T, "demo")

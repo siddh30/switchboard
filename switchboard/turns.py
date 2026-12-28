@@ -71,6 +71,8 @@ class Turns:
                          + (OUTSIDE if name == "opencode" and getattr(adapter, "ssh", None) else ""))
             if name != DEFAULT:
                 parts.append(ASK_HERMES)
+            elif records := self._task_records(thread_id):
+                parts.append(records)
             if self.environment and self.environment.is_file():
                 parts.append("About the user's environment:\n"
                              + self.environment.read_text().strip())
@@ -228,3 +230,20 @@ class Turns:
                 self.store.add_note(self._key(thread_id, name), name,
                                     f"The tests failed:\n{output}")
         return [self._notice("\n".join(lines))]
+
+    def _task_records(self, thread_id):
+        """Hermes keeps track of the tasks, even in a new conversation."""
+        lines = []
+        for task in self.store.tasks(thread_id):
+            session = self.store.last_harness(f"{thread_id}#{task['id']}")
+            line = (f"t-{task['id']:03d} · {task['repo']} · {task['state']} · "
+                    f"{task['title'] or 'no description'}")
+            if session:
+                line += f" · saved {self.label(session)} conversation"
+            if task["summary"]:
+                line += f"\n  {task['summary'][:300]}"
+            lines.append(line)
+        if not lines:
+            return ""
+        return ("Switchboard's record of the tasks in this thread, newest first (the user picks "
+                "one up by saying 'pick up t-<number>'):\n" + "\n".join(lines))

@@ -83,7 +83,7 @@ sequenceDiagram
 | `/task-complete` | Publish the branch, tell Hermes, return |
 | `/reset-harness` | Return to Hermes, sending nothing |
 | `/reset-session` | Forget the open harness's conversation; files stay |
-| `/reset-thread` | Every harness starts over and the thread's messages are deleted, pinned ones excepted (asks first) |
+| `/reset-thread` | Start over and delete the thread's messages, pinned ones excepted (asks first); older tasks can still be picked up |
 | `/status`, `/stop` | Who is open; cancel what is running |
 
 ## Transfer, or delegate
