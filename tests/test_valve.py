@@ -282,6 +282,32 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await turn)[-1].then, "and add docs")
         self.assertEqual(seen, ["not the tests", "and add docs"])
 
+    async def test_a_running_step_is_finished_before_the_restart(self):
+        self.valve.settle = 0
+        adapter, release = self.a["hermes"], asyncio.Event()
+        normal, calls, finished = adapter.run, [], []
+
+        async def with_a_step(session_id, prompt, *args, steps=None, **files):
+            calls.append(prompt)
+            if len(calls) == 1:
+                steps.started("1", "sleep 60")
+                await release.wait()
+                finished.append(True)
+                steps.ended("1", "slept fine")
+                await asyncio.sleep(60)
+            return await normal(session_id, prompt, *args, **files)
+
+        adapter.run = with_a_step
+        turn = asyncio.ensure_future(self.valve.message(T, "run it"))
+        await asyncio.sleep(0.01)
+        await self.valve.message(T, "also report the time")
+        await asyncio.sleep(0.3)
+        self.assertEqual(len(calls), 1)  # the command is left running
+        release.set()
+        await asyncio.wait_for(turn, 5)
+        self.assertTrue(finished)
+        self.assertIn("result: slept fine", calls[1])
+
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
 
@@ -293,7 +319,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Codex was asked", self.a["hermes"].prompts[-1][1])
 
     async def test_stop_cancels(self):
-        async def slow(*_):
+        async def slow(*_, **__):
             await asyncio.sleep(30)
 
         self.a["hermes"].run = slow
@@ -303,7 +329,7 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Stopped", (await running)[0].text)
 
     async def test_harness_error_is_shown(self):
-        async def boom(*_):
+        async def boom(*_, **__):
             raise HarnessError("model down")
 
         self.a["hermes"].run = boom

@@ -41,6 +41,7 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "the goal, decisions, anything the user asked to have remembered, what is done and "
              "what is left. Leave out routing, transfers and these instructions. Reply with the summary only. Do not use tools and do not add a "
              "SUGGEST line.")
+URGENT = re.compile(r"^\W*(stop|cancel|abort)\b", re.IGNORECASE)
 CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
             "{repo}. In one or two sentences, say what you understand and ask what to do next. "
             "Do not use tools.")
@@ -309,39 +310,43 @@ class Valve:
 
     async def _adaptable(self, adapter, session_id, prompt, work, progress, run_name,
                          steering, extra):
-        """For a harness that can't be interrupted politely: stop it and start again with
-        what you added, so there is still only one reply."""
-        steps, added, images = [], [], list(extra.pop("images", []))
-
-        async def record(line):
-            steps.append(line)
-            await progress(line)
+        """For a harness we can't write into: at the end of its current step, start it again
+        with what you added, so a running command is never cut off and you get one reply."""
+        added, images = [], list(extra.pop("images", []))
 
         for attempt in range(100):
             full = prompt
             if added:
-                done = "\n".join(f"- {step[:200]}" for step in steps[-15:]) or "- none reported"
-                full += ("\n\nYou were interrupted partway because the user added something. "
-                         "Steps you had started:\n" + done + "\nCheck the current state before "
-                         "redoing anything; the last step may be half done. Then finish the "
-                         "request with one reply. You must take what the user added into "
-                         "account: follow corrections over the original request, and include "
-                         "anything added.\n"
-                         "The user added:\n" + "\n".join(added))
+                done = "\n".join(f"- {step[:200]}\n  result: {output[:600]}"
+                                 for step, output in steering.finished[-10:]) or "- none"
+                cut_off = "".join(f"\n- {step[:200]} (stopped before it finished)"
+                                  for step in steering.running.values())
+                full += ("\n\nThe user added something while you worked. Steps already done, "
+                         "with their results; do not repeat them:\n" + done + cut_off +
+                         "\nFinish the request with one reply. You must take what the user "
+                         "added into account: follow corrections over the original request, and "
+                         "include anything added.\nThe user added:\n" + "\n".join(added))
+            steering.running.clear()
             kwargs = {**extra, "images": images} if images else extra
             run = asyncio.ensure_future(adapter.run(
-                session_id, full, work, record, f"{run_name}-{attempt}", **kwargs))
+                session_id, full, work, progress, f"{run_name}-{attempt}", steps=steering,
+                **kwargs))
             arrived = asyncio.ensure_future(steering.inbox.get())
             try:
                 await asyncio.wait({run, arrived}, return_when=asyncio.FIRST_COMPLETED)
                 if run.done():
                     return run.result()
                 await asyncio.sleep(self.settle)
+                items = [arrived.result()]
+                while True:
+                    while not steering.inbox.empty():
+                        items.append(steering.inbox.get_nowait())
+                    urgent = any(URGENT.match(item["text"]) for item in items)
+                    if run.done() or urgent or not steering.running:
+                        break
+                    await asyncio.wait({run}, timeout=0.2)
                 if run.done():
                     return run.result()  # too late to change; it runs as the next turn
-                items = [arrived.result()]
-                while not steering.inbox.empty():
-                    items.append(steering.inbox.get_nowait())
                 for item in items:
                     steering.waiting.pop(item["id"], None)
                     added.append(item["text"])

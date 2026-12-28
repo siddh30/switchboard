@@ -28,12 +28,21 @@ class Steering:
 
     def __init__(self):
         self.inbox, self.waiting, self.count = asyncio.Queue(), {}, 0
+        self.running, self.finished = {}, []  # steps under way; (step, result) once done
 
     def add(self, text, images=()):
         self.count += 1
         item = {"type": "steer", "id": self.count, "text": text, "images": list(images)}
         self.waiting[self.count] = item  # until the harness acknowledges it
         self.inbox.put_nowait(item)
+
+    def started(self, key, label):
+        self.running[key] = label
+
+    def ended(self, key, output=""):
+        label = self.running.pop(key, None)
+        if label:
+            self.finished.append((label, str(output)))
 
     def unread(self):
         return [item["text"] for item in self.waiting.values()]
@@ -110,7 +119,7 @@ class Hermes:
         return shutil.which("hermes") is not None and await asyncio.to_thread(model_up)
 
     async def run(self, session_id, prompt, work, progress, run_name, images=(),
-                  attach=None):
+                  attach=None, steps=None):
         args = ["hermes", "chat", "--query-file", "-", "--format", "stream-json",
                 "--in", str(self.cwd), "-t", self.toolsets]
         if session_id:
@@ -127,7 +136,12 @@ class Hermes:
                 return
             if event.get("type") == "result":
                 final.update(event)
+            elif event.get("type") == "tool_result" and steps:
+                steps.ended(event.get("tool_call_id"), event.get("output", ""))
             elif event.get("type") == "tool_use":
+                if steps:
+                    steps.started(event.get("tool_call_id"),
+                                  f"{event.get('name')} {json.dumps(event.get('input'))[:200]}")
                 await progress(f"using {event.get('name') or event.get('tool_name') or 'a tool'}")
 
         async def stop(process):
@@ -241,7 +255,7 @@ class Codex(Sandboxed):
             'wire_api = "responses"\n')
 
     async def run(self, session_id, prompt, work, progress, run_name, images=(),
-                  attach=None):
+                  attach=None, steps=None):
         command = ["codex", "exec"] + (["resume"] if session_id else [])
         command += ["--json", "--skip-git-repo-check"]
         for image in images:
@@ -255,6 +269,11 @@ class Codex(Sandboxed):
             except ValueError:
                 return
             item = event.get("item", {})
+            if steps and item.get("type") == "command_execution":
+                if event.get("type") == "item.started":
+                    steps.started(item.get("id"), item.get("command", ""))
+                elif event.get("type") == "item.completed":
+                    steps.ended(item.get("id"), item.get("aggregated_output", ""))
             if event.get("type") == "thread.started":
                 sid[0] = event["thread_id"]
             elif event.get("type") == "turn.failed":
@@ -302,7 +321,8 @@ class OpenHands(Sandboxed):
     name, label, may_use_ssh = "openhands", "OpenHands", True
     sees_images = False
 
-    async def run(self, session_id, prompt, work, progress, run_name, attach=None):
+    async def run(self, session_id, prompt, work, progress, run_name, attach=None,
+                  steps=None):
         command = ["openhands", "--headless", "--json", "--override-with-envs"]
         if session_id:
             command += ["--resume", session_id]
@@ -314,6 +334,10 @@ class OpenHands(Sandboxed):
             if line.startswith("Conversation ID:"):
                 sid[0] = str(uuid.UUID(line.split(":", 1)[1].strip()))
             for event in objects.feed(line):
+                if steps and isinstance(event, dict) and event.get("kind") == "ObservationEvent":
+                    seen = (event.get("observation") or {}).get("content") or []
+                    steps.ended(event.get("tool_call_id"),
+                                "".join(c.get("text", "") for c in seen))
                 if not isinstance(event, dict) or event.get("source") != "agent":
                     continue
                 if event.get("kind") == "ActionEvent":
@@ -322,6 +346,9 @@ class OpenHands(Sandboxed):
                         texts.append(action.get("message", ""))
                     else:
                         target = action.get("command") or action.get("path") or ""
+                        if steps:
+                            steps.started(event.get("tool_call_id"),
+                                          f"{event.get('tool_name')} {target}")
                         await progress(f"{event.get('tool_name')} {target}".strip())
                 elif event.get("kind") == "MessageEvent":
                     content = (event.get("llm_message") or {}).get("content") or []

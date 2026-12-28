@@ -184,10 +184,10 @@ A message sent while a harness works changes the answer being produced; it does
 not get a reply of its own. Every harness does this, one of two ways:
 
 - **Can take it mid-turn** (OpenCode): it reads the message between tool calls.
-- **Cannot** (Hermes, Codex, OpenHands): Switchboard stops it and starts it again
-  with your request, the steps already started and what you added. Files already
-  changed stay. A step that was half done, such as a command on another machine,
-  may run twice.
+- **Cannot** (Hermes, Codex, OpenHands): Switchboard lets the running step
+  finish, then starts the harness again with your request, what you added and the
+  results of the steps already done. A message starting with "stop", "cancel" or
+  "abort" interrupts at once.
 
 A harness moves to the first way when its bridge is written; nothing else changes.
 

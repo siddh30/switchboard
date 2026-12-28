@@ -69,7 +69,8 @@ sequenceDiagram
   Hermes only the latest files are kept.
 - **You can add instructions mid-task, to any harness.** The reply adapts, and
   there is still only one. OpenCode reads them between its own steps; the others
-  are restarted with your addition. `/stop` cancels.
+  are restarted with your addition once the running step ends. Start with "stop"
+  to interrupt at once.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 
