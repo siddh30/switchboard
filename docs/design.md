@@ -68,15 +68,52 @@ While you are transferred to another harness, Hermes receives nothing.
 ## A transfer from start to finish
 
 ```mermaid
-flowchart TD
-    A["You: the login page is broken"] --> B["Hermes suggests OpenCode"]
-    B --> C["You choose: with context, fresh, or no"]
-    C --> D["OpenCode opens with a summary from Hermes"]
-    D --> E["You work with OpenCode"]
-    E --> F["/transfer-to-codex: Codex gets the summary and diff"]
-    F --> G["Codex reviews"]
-    G --> I["/transfer-to-opencode: same session, plus the findings"]
-    I --> J["/task-complete: Hermes gets the summary and branch"]
+sequenceDiagram
+    actor U as You
+    participant V as Valve
+    participant H as Hermes
+    participant O as OpenCode
+    participant C as Codex
+
+    U->>V: The login page is broken
+    V->>H: message
+    H-->>V: suggest transfer to OpenCode
+    V-->>U: Transfer? (with context, fresh, or no)
+    U->>V: with context
+    V->>H: summarize
+    H-->>V: summary
+    V->>O: start session with summary
+    O-->>V: ready
+    V-->>U: Transferred to OpenCode, summary shown
+
+    loop until you transfer or finish
+        U->>V: message
+        V->>O: message
+        O-->>V: progress and replies
+        V-->>U: progress and replies
+    end
+
+    U->>V: /transfer-to-codex
+    V->>O: summarize
+    O-->>V: summary
+    V->>C: summary and diff
+    V-->>U: Transferred to Codex
+    U->>V: review it
+    V->>C: message
+    C-->>V: findings
+    V-->>U: findings
+
+    U->>V: /transfer-to-opencode
+    V->>C: summarize
+    C-->>V: findings summary
+    V->>O: resume same session with findings
+    V-->>U: Back with OpenCode
+
+    U->>V: /task-complete
+    V->>O: summarize
+    O-->>V: summary
+    V->>H: summary, changed files, session IDs
+    V-->>U: Back with Hermes
 ```
 
 ## Commands
@@ -147,11 +184,23 @@ Today a message sent while a harness works is queued and runs after the step.
 The goal is to have the harness read it between its own tool calls.
 
 ```mermaid
-flowchart TD
-    A["You send a message while it works"] --> B["Alethia"]
-    B -->|steer| C["Bridge in the task container"]
-    C --> D["Harness reads it before its next action"]
-    D --> E["One reply comes back, covering both"]
+sequenceDiagram
+    participant U as You
+    participant V as Valve
+    participant B as Bridge
+    participant H as Harness
+    U->>V: "fix the parser"
+    V->>B: prompt
+    B->>H: start turn
+    H->>H: tool call
+    U->>V: "don't touch the tests"
+    V->>B: steer
+    B->>H: inject
+    V-->>U: added to the current step
+    H->>H: reads it before the next action
+    H-->>B: reply
+    B-->>V: reply
+    V-->>U: reply
 ```
 
 The valve speaks one small protocol. A bridge per harness translates it, so the
