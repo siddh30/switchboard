@@ -22,8 +22,8 @@ async def handle(valve, thread, line):
         replies = await valve.task_complete(thread, progress=show)
     elif command == "/reset-harness":
         replies = await valve.reset_harness(thread)
-    elif command == "/reset-session":
-        replies = await valve.reset_session(thread)
+    elif command == "/reset-thread":
+        replies = await valve.reset_thread(thread)
     elif command == "/new-task":
         replies = await valve.new_task(thread)
     elif command == "/resume":

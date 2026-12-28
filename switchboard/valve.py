@@ -331,18 +331,6 @@ class Valve(MidTurn, Turns, Tasks):
 
         return await self._guard(thread_id, work)
 
-    async def reset_session(self, thread_id):
-        """Forget the open harness's conversation. Task files and branches stay."""
-        async def work():
-            name = self.active(thread_id)
-            self.store.drop_session(self._key(thread_id, name), name)
-            if name == DEFAULT:
-                attachments.discard(self.shelf(thread_id, DEFAULT))
-            return [self._notice(f"🧹 {self.label(name)} starts a new session with your next "
-                                 "message. Files and branches are unchanged.")]
-
-        return await self._guard(thread_id, work)
-
     async def reset_thread(self, thread_id):
         """Every harness starts over in this thread. Project, tasks and files stay."""
         async def work():

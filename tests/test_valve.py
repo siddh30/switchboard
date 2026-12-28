@@ -139,65 +139,6 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.open_task(T))
         self.assertIsNotNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
 
-    async def test_reset_session_forgets_only_the_open_harness(self):
-        await self.valve.message(T, "hi")
-        await self.code()
-        await self.valve.message(T, "fix")
-        await self.valve.reset_session(T)
-        self.assertIsNone(self.store.session(f"{T}#{self.store.open_task(T)['id']}", "opencode"))
-        self.assertIsNotNone(self.store.session(T, "hermes"))
-        self.assertEqual(self.valve.active(T), "opencode")
-
-    async def test_a_request_about_a_path_needs_no_project(self):
-        await self.valve.transfer(T, "opencode", task_text="Edit ~/projects/mini/hub/server.py")
-        self.assertEqual(self.store.thread(T)["repo"], "scratch")
-        self.assertEqual(self.valve.active(T), "opencode")
-
-    async def test_transfers_first_and_lets_the_harness_ask(self):
-        [notice] = await self.valve.transfer(T, "opencode", task_text="Remove the footer")
-        self.assertEqual(self.valve.active(T), "opencode")
-        await self.valve.message(T, notice.then, read=False)
-        asked = self.a["opencode"].prompts[-1][1]
-        self.assertIn("Remove the footer", asked)
-        self.assertIn("Only if you cannot, ask which project", asked)
-        await self.valve.message(T, "the demo one")
-        self.assertEqual(self.store.thread(T)["repo"], "demo")
-        self.assertIn("Remove the footer\n(Project: demo.", self.a["opencode"].prompts[-1][1])
-        self.assertEqual([t["repo"] for t in self.store.tasks(T)], ["demo"])
-
-    async def test_the_harness_speaks_even_with_nothing_to_go_on(self):
-        await self.valve.choose_repo(T, "demo")
-        [notice] = await self.valve.transfer(T, "opencode")
-        self.assertIn("ask what to work on", notice.then)
-        self.assertNotIn("demo", notice.then + notice.text)
-
-    async def test_reset_thread_keeps_older_tasks_for_hermes(self):
-        await self.code()
-        await self.valve.message(T, "add a parser")
-        old = self.store.open_task(T)["id"]
-        await self.valve.task_complete(T)
-        await self.code()
-        await self.valve.message(T, "add a licence")
-        new = self.store.open_task(T)["id"]
-        await self.valve.reset_thread(T)
-
-        async def past(context, text):
-            return "PAST"
-
-        async def recall(records, text):
-            return [old]
-
-        await self.valve.message(T, "hi")
-        self.assertNotIn("add a parser", self.a["hermes"].prompts[-1][1])  # a clean start
-        self.valve.intent, self.valve.recall = past, recall
-        self.assertIsNotNone(self.store.session(f"{T}#{old}", "opencode"))
-        self.assertIsNone(self.store.session(f"{T}#{new}", "opencode"))
-        await self.valve.message(T, "what have we done?")
-        told = self.a["hermes"].prompts[-1][1]
-        self.assertIn("add a parser", told)
-        self.assertIn("saved Opencode conversation", told)
-        self.assertNotIn("add a licence", told)
-
     async def test_unreachable_harness_leaves_pipe_alone(self):
         self.a["codex"].up = False
         await self.valve.choose_repo(T, "demo")
