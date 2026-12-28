@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS notes (thread_id TEXT, harness TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'open', repo TEXT, base TEXT, summary TEXT
+    state TEXT NOT NULL DEFAULT 'open', repo TEXT, base TEXT, summary TEXT, title TEXT
 );
 CREATE TABLE IF NOT EXISTS joined (thread_id TEXT PRIMARY KEY);
 """
@@ -25,6 +25,8 @@ class Store:
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if "title" not in [r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")]:
+            self.db.execute("ALTER TABLE tasks ADD COLUMN title TEXT")
 
     def _row(self, sql, *args):
         return self.db.execute(sql, args).fetchone()
@@ -80,6 +82,9 @@ class Store:
     def tasks(self, thread_id, limit=10):
         return self.db.execute("SELECT * FROM tasks WHERE thread_id=? AND base IS NOT NULL "
                                "ORDER BY id DESC LIMIT ?", (thread_id, limit)).fetchall()
+
+    def set_title(self, task_id, title):
+        self.db.execute("UPDATE tasks SET title=? WHERE id=? AND title IS NULL", (title, task_id))
 
     def reopen(self, task_id):
         self.db.execute("UPDATE tasks SET state='open' WHERE id=?", (task_id,))

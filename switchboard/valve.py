@@ -19,9 +19,17 @@ RESUME = re.compile(
     r"\b(?:pick(?:ing)?(?:\s+back)?(?:\s+up)?|resume|reopen|continue|go(?:ing)?\s+back\s+to)\s+"
     r"(?:(?:a|an|the|that|my)\s+)?(?:(?:previous|earlier|old|last|other)\s+)?"
     r"(?:(?:task\s+)?t-0*(\d+)\b|task\b(?![ -](?:list|button|queue|runner)))", re.IGNORECASE)
-ASK_HERMES = ("Items, steps and to-dos within your current task are yours to pick up and continue. "
-              "Only if the user wants a separate, earlier task, do not do it yourself: ask them "
-              "to connect to Hermes with /reset-harness or /task-complete.")
+ASK_HERMES = (
+    "Items, steps and to-dos within your current task are yours to pick up and continue. Look in "
+    "this conversation first. Only if the user asks to pick something up that is not part of it "
+    "and has nothing to do with the current task: say you don't see it in this task and it "
+    "doesn't seem related, ask whether to check with Hermes if it was a task in a different "
+    "session, and end with one line:\nCHECK_HERMES: <what they want to pick up>")
+CHECK_HERMES = re.compile(r"^\W*CHECK_HERMES:\s*(.+?)\W*$", re.MULTILINE)
+YES = re.compile(r"\W*(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do)"
+                 r"( please| do it| go ahead| route( me)?( back)?| check( with hermes)?)?\W*",
+                 re.IGNORECASE)
+NO = re.compile(r"\W*(no|nope|nah|stay|not now)( thanks)?\W*", re.IGNORECASE)
 SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversation only (not your "
              "long-term memory) for a colleague taking over, in at most 8 short bullet points: "
              "the goal, decisions, anything the user asked to have remembered, what is done and "
@@ -58,6 +66,7 @@ class Reply:
     text: str
     suggestion: tuple | None = None  # (harness, task) that the user may approve
     then: str | None = None  # send this to the newly opened harness straight away
+    route_back: str | None = None  # something to look for via Hermes, if the user agrees
 
 
 async def silent(_):
@@ -88,6 +97,7 @@ class Valve:
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.pending = {}  # thread_id -> action waiting to hear which project
+        self.asked = {}  # thread_id -> what to check with Hermes, waiting for yes or no
 
     # --- small helpers ---
     def active(self, thread_id):
@@ -145,6 +155,8 @@ class Valve:
             if task is None or task["base"] is None:
                 raise RuntimeError("No task folder. Choose a project with /repo first.")
             work = self.workspaces.path(task["id"])
+        if name != DEFAULT and task and not text.startswith(("You have just been", SUMMARIZE)):
+            self.store.set_title(task["id"], " ".join(text.split())[:120])
         key = self._key(thread_id, name)
         session_id = self.store.session(key, name)
         parts = []
@@ -208,6 +220,13 @@ class Valve:
                 self._use(thread_id, project)
                 return await retry(progress)
 
+        asked = self.asked.pop(thread_id, None)
+        if asked and self.active(thread_id) != DEFAULT:
+            if YES.fullmatch(text):
+                return await self.route_back(thread_id, asked, progress)
+            if NO.fullmatch(text):
+                return [self._notice(f"Staying with {self.label(self.active(thread_id))}.")]
+
         wanted = RESUME.search(text)
         if wanted:
             number = int(wanted.group(1)) if wanted.group(1) else None
@@ -216,10 +235,10 @@ class Valve:
             # Only another task's number is unambiguous; the harness judges the rest.
             current = self.store.open_task(thread_id)
             if number and not (current and current["id"] == number):
-                return [self._notice(
-                    "Switching tasks goes through Hermes. Connect to Hermes with /reset-harness "
-                    "(keeps this task open for later) or /task-complete (finishes it), then ask "
-                    "to pick the task up.")]
+                self.asked[thread_id] = f"t-{number:03d}"
+                return [Reply(BOT, f"t-{number:03d} isn't the task you're in. Do you want me to "
+                                   "route back to Hermes to pick it up?",
+                              route_back=f"t-{number:03d}")]
 
         async def work():
             name = self.active(thread_id)
@@ -237,7 +256,14 @@ class Valve:
                 reply = f"That's a job for {self.label(target)}. It can open {project} itself."
             if suggestion and reply == "This is work for another harness.":
                 reply = f"That's a job for {self.label(suggestion[0])}."
-            replies = [Reply(name, reply, suggestion)]
+            route_back = None
+            match = name != DEFAULT and CHECK_HERMES.search(reply)
+            if match:
+                route_back = self.asked[thread_id] = match.group(1)
+                reply = CHECK_HERMES.sub("", reply).strip() or (
+                    "I don't see that in this task. Do you want me to route back to Hermes to "
+                    "check for it?")
+            replies = [Reply(name, reply, suggestion, route_back=route_back)]
             return replies + await self._after_work(thread_id, name, progress)
 
         return await self._guard(thread_id, work)
@@ -379,12 +405,39 @@ class Valve:
 
         return await self._guard(thread_id, work)
 
+    async def route_back(self, thread_id, wanted, progress=silent):
+        """The user agreed: leave this task open and have Hermes look for the other one."""
+        self.asked.pop(thread_id, None)
+        number = re.fullmatch(r"t-0*(\d+)", wanted)
+        here = self.store.open_task(thread_id)
+        self.store.set_thread(thread_id, "active", DEFAULT)
+        if number:
+            return await self.resume(thread_id, int(number.group(1)))
+
+        async def work():
+            others = [f"t-{t['id']:03d} · {t['repo']} · {t['title'] or 'no description'}"
+                      + (f" · {t['summary']}"[:400] if t["summary"] else "")
+                      for t in self.store.tasks(thread_id)
+                      if not here or t["id"] != here["id"]]
+            if not others:
+                return [self._notice("Back with Hermes. There are no other tasks here.")]
+            self.store.add_note(thread_id, DEFAULT, "Earlier tasks in this thread:\n"
+                                                    + "\n".join(others))
+            reply = await self._turn(
+                thread_id, DEFAULT,
+                f"I want to pick back up: {wanted}. Which earlier task was that? If one matches, "
+                "name it and tell me to say 'pick up t-<number>'. If none does, say so.", progress)
+            return [Reply(DEFAULT, SUGGESTION.sub("", reply).strip())]
+
+        return await self._guard(thread_id, work)
+
     async def resume(self, thread_id, number=None):
         """Pick a task back up, with the harness and conversation it had."""
         async def work():
             task = number and self.store.task(thread_id, number)
             if not task or task["base"] is None:
                 lines = [f"t-{t['id']:03d} · {t['repo']} · {t['state']}"
+                         + (f" · {t['title'][:60]}" if t["title"] else "")
                          for t in self.store.tasks(thread_id)]
                 listing = "\n".join(lines) or "none yet"
                 return [self._notice(f"Tasks here (say \"pick up t-<number>\" or use /resume):\n{listing}")]

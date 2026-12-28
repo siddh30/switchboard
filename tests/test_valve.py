@@ -190,14 +190,27 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.choose_repo(T, "demo")
         await self.valve.transfer(T, "codex")
         reply = (await self.valve.message(T, f"pick back up t-{first:03d}"))[0]
-        self.assertIn("Connect to Hermes", reply.text)
-        self.assertEqual(self.valve.active(T), "codex")
+        self.assertIn("route back to Hermes", reply.text)
+        self.assertEqual(self.valve.active(T), "codex")  # asked, not switched
         inside = (await self.valve.message(T, "continue the task, resume the last step"))[0]
         self.assertEqual(inside.speaker, "codex")
         await self.valve.reset_harness(T)
         await self.valve.message(T, f"pick back up t-{first:03d}")
         self.assertEqual((self.valve.active(T), self.valve.store.open_task(T)["id"]),
                          ("opencode", first))
+
+    async def test_unrelated_request_asks_before_going_to_hermes(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        await self.valve.message(T, "tidy the readme")
+        here = self.valve.store.open_task(T)["id"]
+        self.a["opencode"].reply = "I don't see that here.\nCHECK_HERMES: the migration"
+        reply = (await self.valve.message(T, "back to the migration"))[0]
+        self.assertEqual((reply.route_back, self.valve.active(T)), ("the migration", "opencode"))
+        self.assertNotIn("CHECK_HERMES", reply.text)
+        await self.valve.message(T, "yes")
+        self.assertEqual(self.valve.active(T), "hermes")
+        self.assertEqual(self.valve.store.open_task(T)["id"], here)
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")

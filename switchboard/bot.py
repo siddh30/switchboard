@@ -95,6 +95,35 @@ class Offer(discord.ui.View):
         return callback
 
 
+class RouteBack(discord.ui.View):
+    """A harness doesn't recognise the request. Only you decide to go back to Hermes."""
+
+    def __init__(self, bot, wanted):
+        super().__init__(timeout=3600)
+        self.bot, self.wanted = bot, wanted
+        for text, style, go in (("Yes, check with Hermes", discord.ButtonStyle.primary, True),
+                                ("No, stay here", discord.ButtonStyle.secondary, False)):
+            button = discord.ui.Button(label=text, style=style)
+            button.callback = self.choose(go)
+            self.add_item(button)
+
+    def choose(self, go):
+        async def callback(interaction):
+            if interaction.user.id not in self.bot.allowed_users:
+                await interaction.response.send_message("Not allowed.", ephemeral=True)
+                return
+            self.stop()
+            await interaction.response.edit_message(view=None)
+            valve, key = self.bot.valve, str(interaction.channel.id)
+            if go:
+                await self.bot.perform(interaction.channel, "Checking with Hermes",
+                                       lambda p: valve.route_back(key, self.wanted, p))
+            else:
+                valve.asked.pop(key, None)
+
+        return callback
+
+
 class Switchboard(discord.Client):
     def __init__(self, valve, users, channels):
         intents = discord.Intents.default()
@@ -144,6 +173,8 @@ class Switchboard(discord.Client):
             harness, task_text = reply.suggestion
             await channel.send(f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
                                view=Offer(self, harness, task_text))
+        if reply.route_back:
+            await channel.send("Route back to Hermes?", view=RouteBack(self, reply.route_back))
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
