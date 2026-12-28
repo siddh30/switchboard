@@ -300,27 +300,10 @@ class Switchboard(discord.Client):
                 log.warning("could not say what was interrupted")
 
     async def post(self, channel, reply):
-        """Post under the harness's name via a webhook, else prefix the name."""
+        """Always as the bot itself, with the harness that answered as a label."""
         label = self.valve.label(reply.speaker)
-        webhook, extra = None, {}
-        if reply.speaker != BOT:
-            parent = channel.parent if isinstance(channel, discord.Thread) else channel
-            if isinstance(parent, discord.TextChannel):
-                try:
-                    hooks = await parent.webhooks()
-                    webhook = next((h for h in hooks if h.user == self.user), None)
-                    webhook = webhook or await parent.create_webhook(name="switchboard")
-                except discord.HTTPException:
-                    webhook = None
-            if isinstance(channel, discord.Thread):
-                extra["thread"] = channel
         for chunk in chunks(reply.text):
-            if webhook:
-                await webhook.send(chunk, username=label, allowed_mentions=NO_PINGS, **extra)
-            elif reply.speaker == BOT:
-                await channel.send(chunk)
-            else:
-                await channel.send(f"**{label}**  {chunk}")
+            await channel.send(chunk if reply.speaker == BOT else f"**{label}**  {chunk}")
         if reply.suggestion and reply.suggestion[0] in HARNESSES:
             harness, task_text = reply.suggestion
             await self.ask(channel, f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
