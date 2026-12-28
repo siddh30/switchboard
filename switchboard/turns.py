@@ -5,7 +5,7 @@ import logging
 
 from . import files as attachments
 from .adapters import Steering
-from .prompts import ASK_HERMES, DEFAULT, INSTRUCTIONS, SUMMARIZE
+from .prompts import ASK_HERMES, DEFAULT, INSTRUCTIONS, OUTSIDE, SUMMARIZE
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +67,8 @@ class Turns:
             await report(line)
         if session_id is None:
             parts.append(INSTRUCTIONS[name].format(base=task["base"] if task else "HEAD")
-                         + (self._notes() if name == DEFAULT else ""))
+                         + (self._notes() if name == DEFAULT else "")
+                         + (OUTSIDE if name == "opencode" and getattr(adapter, "ssh", None) else ""))
             if name != DEFAULT:
                 parts.append(ASK_HERMES)
             if self.environment and self.environment.is_file():

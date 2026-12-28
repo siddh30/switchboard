@@ -25,6 +25,12 @@ CHECK_IN = ("You have just been handed this conversation. You are already workin
 INSTALL = (" There is no pip. To install Python packages: `uv venv --system-site-packages "
            "--python /usr/bin/python3 .venv` if there is no .venv, then `uv pip install "
            "--python .venv <packages>` and run with .venv/bin/python.")
+# Added when OpenCode has SSH, so it can reach the machines themselves.
+OUTSIDE = (" When the request is about files or services outside /work, change them where they "
+           "are over SSH; you do not need them to be a project. Outside /work nothing can be "
+           "undone, so first copy each file you edit to <name>.bak-<date>, ask before deleting "
+           "anything or doing anything else that can't be reversed, and say exactly what you "
+           "changed.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "
@@ -38,8 +44,9 @@ INSTRUCTIONS = {
         "opencode writes and fixes code, codex reviews code, openhands does long multi-step "
         "engineering tasks. Greetings, small talk and questions get no SUGGEST line. Never "
         "invent a task the user did not ask for."),
-    "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
-                "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop."
+    "opencode": "You are the coding harness. Act on your own without asking permission. Your "
+                "project is /work, a git clone on the task branch. Switchboard commits it for you; "
+                "do not commit or push there. If a decision is the user's to make, ask and stop."
                 + INSTALL,
     "codex": "You are the reviewer. /work is read-only: do not try to edit. When asked for a "
              "review, report findings with file and line, comparing against commit {base}. "

@@ -82,6 +82,9 @@ sequenceDiagram
   messages and unanswered buttons survive a restart. A job cut off by a restart
   is reported to you and never re-run on its own.
 
+With `SWITCHBOARD_SSH=1`, OpenCode may also edit files outside its project over
+SSH when you ask. Those changes are live: there is no branch to review.
+
 ## Commands
 
 | Command | Effect |

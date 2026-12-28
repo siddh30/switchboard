@@ -45,6 +45,8 @@ class Tasks:
         names = self.workspaces.names()
         repo = (named_project(text, names) or self.store.thread(thread_id)["repo"]
                 or (names[0] if len(names) == 1 else None))
+        if not repo and "scratch" in names and re.search(r"(~|/home/\w+|/Users/\w+)/", text or ""):
+            repo = "scratch"  # work on a path outside the projects
         if not repo:
             raise NeedProject()
         self._use(thread_id, repo)
