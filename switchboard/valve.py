@@ -63,8 +63,11 @@ class NeedProject(RuntimeError):
 def named_project(text, names):
     """The one project mentioned in the text, or None."""
     text = re.sub(r"\bfrom scratch\b", "", text or "", flags=re.IGNORECASE)
-    found = [n for n in names
-             if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text, re.IGNORECASE)]
+    found = []
+    for name in names:
+        words = "[ _-]?".join(map(re.escape, re.split(r"[_-]", name)))
+        if re.search(rf"(?<![\w-]){words}(?![\w-])", text, re.IGNORECASE):
+            found.append(name)
     return found[0] if len(found) == 1 else None
 
 
@@ -322,6 +325,7 @@ class Valve:
             label = f"t-{task['id']:03d}"
             where = (f"Branch {branch} is in {task['repo']}, ready for you to merge."
                      if branch else "No files changed.")
+            self.store.drop_session(thread_id, DEFAULT)
             self.store.add_note(thread_id, DEFAULT,
                                 f"Task {label} completed. {where}\n{summary}\n{stat}")
             self.store.close_task(task["id"], "done", summary)
@@ -329,6 +333,7 @@ class Valve:
                 if harness != DEFAULT:
                     self.store.drop_session(thread_id, harness)
             self.store.set_thread(thread_id, "active", DEFAULT)
+            self.store.set_thread(thread_id, "repo", None)
             return [self._notice(f"↩️ Back with Hermes. {label} done. {where}\n{summary}".strip())]
 
         return await self._guard(thread_id, work)

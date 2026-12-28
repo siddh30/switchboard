@@ -4,7 +4,7 @@ from pathlib import Path
 
 from switchboard.adapters import HarnessError, JsonObjects, Result
 from switchboard.store import Store
-from switchboard.valve import Valve
+from switchboard.valve import Valve, named_project
 
 T = "thread-1"
 
@@ -158,6 +158,17 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.choose_repo(T, "demo")
         notice = (await self.valve.transfer(T, "opencode", task_text="fix the tests"))[0]
         self.assertEqual(notice.then, "fix the tests")
+
+    async def test_a_finished_task_does_not_leak_into_the_next(self):
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.message(T, "hello")
+        await self.valve.transfer(T, "opencode")
+        await self.valve.task_complete(T)
+        self.assertIsNone(self.valve.store.session(T, "hermes"))
+        self.assertIsNone(self.valve.store.thread(T)["repo"])
+
+    def test_spoken_project_names_match(self):
+        self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
 
     async def test_delegate_stays_with_hermes(self):
         await self.valve.choose_repo(T, "demo")

@@ -70,7 +70,7 @@ sequenceDiagram
 |---|---|
 | `/repo name:<project> [new:True]` | Choose or create the project for this thread |
 | `/transfer-to-opencode`, `-codex`, `-openhands` | Open that harness with a summary (`fresh:True` for none) |
-| `/task-complete` | Publish the branch, tell Hermes, return |
+| `/task-complete` | Publish the branch, tell Hermes, return. The next task starts clean |
 | `/reset-harness` | Return to Hermes, sending nothing |
 | `/reset-session` | Forget the open harness's conversation; files stay |
 | `/new-task` | New branch and session in the same harness |
