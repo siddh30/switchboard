@@ -2,6 +2,10 @@
 
 **One chat, several coding agents, one local model. You choose who is listening.**
 
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Model: local, on vLLM](https://img.shields.io/badge/model-local%20on%20vLLM-orange)
+
 Switchboard is a Discord bot that hands a conversation between agent harnesses,
 like a call transfer. Ask for something, get transferred, work directly with
 that agent, then come back with a summary. All harnesses use one model served on
@@ -9,13 +13,43 @@ your own machine by vLLM.
 
 ```mermaid
 flowchart LR
-    U([You on Discord]) <--> V{Switchboard<br/>one harness open per thread}
-    V <--> H[Hermes<br/>chat and planning]
-    V <--> O[OpenCode<br/>code]
-    V <--> C[Codex<br/>review]
-    V <--> OH[OpenHands<br/>long tasks]
-    H & O & C & OH --> Q[(Local Qwen on vLLM)]
+    U([You on Discord]):::you <--> V{{"Switchboard<br/>one harness open per thread"}}:::valve
+    V <--> H["Hermes<br/>chat and planning"]:::hermes
+    V <--> O["OpenCode<br/>code"]:::opencode
+    V <--> C["Codex<br/>review"]:::codex
+    V <--> OH["OpenHands<br/>long tasks"]:::openhands
+    V <--> M[("Long-term<br/>task memory")]:::store
+    subgraph machine["Your machine"]
+        Q[("Local model<br/>on vLLM")]:::store
+    end
+    H & O & C & OH --> Q
+    classDef you fill:#dbe4ff,stroke:#5865f2,color:#111
+    classDef valve fill:#5865f2,stroke:#3c45a5,color:#fff
+    classDef hermes fill:#ffe08a,stroke:#b98900,color:#111
+    classDef opencode fill:#b7ebc6,stroke:#2b8a3e,color:#111
+    classDef codex fill:#ffc2c2,stroke:#c92a2a,color:#111
+    classDef openhands fill:#fcc2e4,stroke:#c2255c,color:#111
+    classDef store fill:#e9ecef,stroke:#495057,color:#111
 ```
+
+## Highlights
+
+- **One agent at a time.** You talk to it directly, and only you switch.
+- **Long-term task memory.** Ask about earlier work, or pick a task back up with
+  its own harness session.
+- **Steer while it works.** A message sent mid-task changes the answer.
+- **Isolated by default.** Each coding task gets its own clone, branch and
+  container, and the project's tests are run for it.
+- **Local model.** Inference runs on your own machine.
+
+## Agents
+
+| Agent | Role |
+|---|---|
+| 🟡 Hermes (default) | Chat, research, planning; keeps track of tasks |
+| 🟢 OpenCode | Writes and fixes code |
+| 🔴 Codex | Reviews, read-only, when you ask |
+| 🩷 OpenHands | Long, multi-step jobs |
 
 ## A handoff
 
@@ -48,6 +82,36 @@ sequenceDiagram
     S->>H: summary and branch name
     S-->>U: Back with Hermes
 ```
+
+## Memory
+
+```mermaid
+flowchart TB
+    subgraph write["While you work"]
+        direction LR
+        A[A task opens]:::valve --> B[Each request<br/>is logged]:::valve --> C["/task-complete<br/>writes a summary"]:::valve
+    end
+    write --> M[("Task memory in SQLite<br/>project, title, requests,<br/>summary, saved sessions")]:::store
+    Q(["Did we work on the parser?"]):::you --> I{{"Local model<br/>reads the intent"}}:::valve
+    I --> S["Search records by meaning,<br/>this thread ranked first"]:::valve
+    M --> S
+    S -->|to carry on| R["A button: resume the task<br/>with its harness session"]:::opencode
+    S -->|to ask about it| H["Hermes answers<br/>from the records"]:::hermes
+    classDef you fill:#dbe4ff,stroke:#5865f2,color:#111
+    classDef valve fill:#5865f2,stroke:#3c45a5,color:#fff
+    classDef hermes fill:#ffe08a,stroke:#b98900,color:#111
+    classDef opencode fill:#b7ebc6,stroke:#2b8a3e,color:#111
+    classDef codex fill:#ffc2c2,stroke:#c92a2a,color:#111
+    classDef openhands fill:#fcc2e4,stroke:#c2255c,color:#111
+    classDef store fill:#e9ecef,stroke:#495057,color:#111
+```
+
+All server threads share this memory; a DM keeps its own. Nothing is loaded into
+a conversation until you ask about past work, so a new session starts clean.
+`/reset-thread` clears the conversation and leaves older tasks available.
+
+Once a week Switchboard also reviews how messages were routed and proposes
+routing notes. They take effect only if you press Apply.
 
 ## Design decisions
 
@@ -167,17 +231,17 @@ other harnesses' work by instructions only. Agents can change or permanently
 delete whatever those accounts can. To revoke, set it to `0`, and delete the
 key's line from each host's `authorized_keys`.
 
-## Status and limits
+## Limits
 
-The four harnesses have been run end to end from the terminal on a DGX Spark.
-The Discord front end is newer and less exercised.
-
-- No evaluation suite yet, so the roles above are choices, not measured results.
+- Built and tried on one setup: an NVIDIA DGX Spark with one user.
+- The evals check that each harness works. They do not rank harnesses, so the
+  roles above are choices, not measured results.
 - Containers use host networking, because the model server listens on
   localhost. A harness can reach other services on that machine.
-- Attachments are ignored.
-- The scheduled review of past tasks in the [design](docs/design.md) is not
-  built. See also the [build phases](docs/build-phases.md).
+- Messages pass through Discord, though the model itself is local.
+
+More detail: the [design](docs/design.md) and the original
+[build phases](docs/build-phases.md).
 
 Built with Claude Code.
 

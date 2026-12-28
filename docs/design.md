@@ -17,13 +17,24 @@ default. The valve is code: a model may suggest a switch, only you make it.
 ## Architecture
 
 ```mermaid
-flowchart TD
-    U([You in Discord]) --> V{Valve: one harness open per thread}
-    V --> H[Hermes<br/>chat and planning]
-    V --> O[OpenCode<br/>coding]
-    V --> C[Codex<br/>review, read-only]
-    V --> OH[OpenHands<br/>long tasks]
-    H & O & C & OH --> Q[(Qwen on DGX Spark)]
+flowchart LR
+    U([You on Discord]):::you <--> V{{"Switchboard<br/>one harness open per thread"}}:::valve
+    V <--> H["Hermes<br/>chat and planning"]:::hermes
+    V <--> O["OpenCode<br/>code"]:::opencode
+    V <--> C["Codex<br/>review"]:::codex
+    V <--> OH["OpenHands<br/>long tasks"]:::openhands
+    V <--> M[("Long-term<br/>task memory")]:::store
+    subgraph machine["DGX Spark"]
+        Q[("Qwen<br/>on vLLM")]:::store
+    end
+    H & O & C & OH --> Q
+    classDef you fill:#dbe4ff,stroke:#5865f2,color:#111
+    classDef valve fill:#5865f2,stroke:#3c45a5,color:#fff
+    classDef hermes fill:#ffe08a,stroke:#b98900,color:#111
+    classDef opencode fill:#b7ebc6,stroke:#2b8a3e,color:#111
+    classDef codex fill:#ffc2c2,stroke:#c92a2a,color:#111
+    classDef openhands fill:#fcc2e4,stroke:#c2255c,color:#111
+    classDef store fill:#e9ecef,stroke:#495057,color:#111
 ```
 
 The valve keeps the open harness, sessions and tasks in SQLite. Hermes runs on
@@ -32,9 +43,13 @@ the host. The other three run in containers, each task in its own clone.
 ## Which harness is open
 
 ```mermaid
-flowchart TD
-    A[Hermes is open, the default] -->|you transfer| B[One harness is open:<br/>OpenCode, Codex or OpenHands]
-    B -->|task-complete or reset-harness| C[Back to Hermes]
+stateDiagram-v2
+    direction LR
+    state "OpenCode, Codex or OpenHands" as Specialist
+    [*] --> Hermes
+    Hermes --> Specialist: you transfer
+    Specialist --> Specialist: transfer again
+    Specialist --> Hermes: task-complete or reset-harness
 ```
 
 From one harness you can also transfer straight to another. While another
@@ -130,7 +145,7 @@ flowchart TD
     B -->|urgent stop| E[The current step is cut short]
 ```
 
-The label is one of chat, code, review, resume, add or interrupt. If the model
+The label is one of chat, code, review, resume, past, add or interrupt. If the model
 can't be asked, the message goes through unchanged. Each reading, and the button
 you press, is logged to `intent.jsonl` in the data folder.
 
@@ -185,11 +200,40 @@ network. The tests then run without it.
 
 ## Remembering past tasks
 
+```mermaid
+flowchart TB
+    subgraph write["While you work"]
+        direction LR
+        A[A task opens]:::valve --> B[Each request<br/>is logged]:::valve --> C["/task-complete<br/>writes a summary"]:::valve
+    end
+    write --> M[("Task memory in SQLite<br/>project, title, requests,<br/>summary, saved sessions")]:::store
+    Q(["Did we work on the parser?"]):::you --> I{{"Local model<br/>reads the intent"}}:::valve
+    I --> S["Search records by meaning,<br/>this thread ranked first"]:::valve
+    M --> S
+    S -->|to carry on| R["A button: resume the task<br/>with its harness session"]:::opencode
+    S -->|to ask about it| H["Hermes answers<br/>from the records"]:::hermes
+    classDef you fill:#dbe4ff,stroke:#5865f2,color:#111
+    classDef valve fill:#5865f2,stroke:#3c45a5,color:#fff
+    classDef hermes fill:#ffe08a,stroke:#b98900,color:#111
+    classDef opencode fill:#b7ebc6,stroke:#2b8a3e,color:#111
+    classDef codex fill:#ffc2c2,stroke:#c92a2a,color:#111
+    classDef openhands fill:#fcc2e4,stroke:#c2255c,color:#111
+    classDef store fill:#e9ecef,stroke:#495057,color:#111
+```
+
 The database keeps each task's title, latest requests, summary and saved
 session. All server threads share this memory, the current thread's tasks ranked
-first; a DM keeps its own. Nothing is loaded into a conversation until you ask about past work:
-the model reads the intent, searches the records by meaning, and offers the
-matching task to pick up, or gives Hermes the records to answer from.
+first; a DM keeps its own. Nothing is loaded into a conversation until you ask
+about past work while Hermes is open.
+
+| What | Lasts | Cleared by |
+|---|---|---|
+| Task records | Across resets and restarts | Nothing in the chat |
+| A task's harness sessions | With the task | `/reset-thread` or `/reset-dm`, for the open task |
+| Hermes conversation | Per thread | `/reset-thread`, `/reset-dm` |
+| Open harness, waiting messages, buttons | Across restarts | Use, or a reset |
+| Routing notes | Until replaced | The next ones you apply |
+| `environment.md` | Yours to edit | You |
 
 ## Weekly review
 
