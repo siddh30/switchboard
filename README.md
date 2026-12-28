@@ -33,10 +33,12 @@ sequenceDiagram
     U->>S: Transfer
     S->>H: summarize
     H-->>S: summary
-    S-->>U: Transferred to OpenCode
+    S->>O: your request, with the summary
+    O-->>S: progress and reply
+    S-->>U: progress and reply
     loop until you end it
-        U->>S: message
-        S->>O: message, with the summary the first time
+        U->>S: message, even while it works
+        S->>O: message
         O-->>S: progress and reply
         S-->>U: progress and reply
     end
@@ -51,9 +53,9 @@ sequenceDiagram
 
 - **Code controls the handoff, not a model.** A model can suggest a transfer.
   Only you carry it out.
-- **The front desk cannot do the specialists' work.** Hermes runs without
-  terminal, file, code-execution or sub-agent tools. It can pass work on, with
-  your approval, but not do it.
+- **The front desk does not do the specialists' work.** Hermes runs without
+  sub-agent or code-execution tools, and without a terminal unless you switch on
+  full access. It passes work on, with your approval.
 - **The reviewer cannot edit.** Codex gets the task folder mounted read-only.
 - **Your own changes are picked up, never overwritten.** Before a harness works,
   new commits in the project are merged into its folder and uncommitted edits are
