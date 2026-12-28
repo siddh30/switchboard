@@ -201,6 +201,19 @@ Rules:
 Today a message sent while a harness works is queued and runs after the step.
 The goal is to have the harness read it between its own tool calls.
 
+At a glance:
+
+```mermaid
+flowchart LR
+    You -->|message mid-task| A[Alethia]
+    A -->|steer| B[Bridge in the task container]
+    B <--> H[Harness loop]
+    H -->|reads it before its next action| H
+    B -->|progress and reply| A
+```
+
+In detail:
+
 ```mermaid
 flowchart LR
     U([You]) -->|message| V[Valve]
