@@ -22,6 +22,9 @@ MIDTASK = ("[Sent by the user while you were working. Take it into account now: 
 CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
             "{repo}. In one or two sentences, say what you understand and ask what to do next. "
             "Do not use tools.")
+INSTALL = (" There is no pip. To install Python packages: `uv venv --system-site-packages "
+           "--python /usr/bin/python3 .venv` if there is no .venv, then `uv pip install "
+           "--python .venv <packages>` and run with .venv/bin/python.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "
@@ -36,10 +39,11 @@ INSTRUCTIONS = {
         "engineering tasks. Greetings, small talk and questions get no SUGGEST line. Never "
         "invent a task the user did not ask for."),
     "opencode": "You are the coding harness. Work only in /work, a git clone on the task "
-                "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop.",
+                "branch. Switchboard commits for you; do not commit or push. If a decision is the user's to make, ask and stop."
+                + INSTALL,
     "codex": "You are the reviewer. /work is read-only: do not try to edit. When asked for a "
              "review, report findings with file and line, comparing against commit {base}. "
              "Answer other questions directly without reviewing anything.",
     "openhands": "You handle long multi-step tasks. Work only in /work, a git clone on the "
-                 "task branch. Switchboard commits for you; do not commit or push.",
+                 "task branch. Switchboard commits for you; do not commit or push." + INSTALL,
 }
