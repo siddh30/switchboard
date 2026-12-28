@@ -79,7 +79,8 @@ class Hermes:
     async def ready(self):
         return shutil.which("hermes") is not None and await asyncio.to_thread(model_up)
 
-    async def run(self, session_id, prompt, work, progress, run_name, images=()):
+    async def run(self, session_id, prompt, work, progress, run_name, images=(),
+                  attach=None):
         args = ["hermes", "chat", "--query-file", "-", "--format", "stream-json",
                 "--in", str(self.cwd), "-t", self.toolsets]
         if session_id:
@@ -129,10 +130,10 @@ class Sandboxed:
         return await process.wait() == 0 and await asyncio.to_thread(model_up)
 
     async def execute(self, command, work, on_line, run_name, env=None, stdin=None,
-                      images=()):
+                      attach=None):
         args = sandbox.argv(run_name, command, work, state=self.state,
                             read_only=self.read_only, env=env, ssh=self.ssh,
-                            attach=images[0].parent if images else None)
+                            attach=attach)
 
         async def stop(process):
             await sandbox.kill(run_name)
@@ -158,7 +159,8 @@ class OpenCode(Sandboxed):
         }
         (self.state / "opencode.json").write_text(json.dumps(config, indent=1))
 
-    async def run(self, session_id, prompt, work, progress, run_name, images=()):
+    async def run(self, session_id, prompt, work, progress, run_name, images=(),
+                  attach=None):
         command = ["opencode", "run", "--format", "json", "--auto"]
         if session_id:
             command += ["--session", session_id]
@@ -183,7 +185,7 @@ class OpenCode(Sandboxed):
                 errors_seen.append(json.dumps(event.get("error"))[:600])
 
         code, errors = await self.execute(
-            command, work, on_line, run_name, stdin=prompt, images=images,
+            command, work, on_line, run_name, stdin=prompt, attach=attach,
             env={"OPENCODE_CONFIG": "/state/opencode.json"})
         if code or errors_seen or not texts:
             raise HarnessError("; ".join(errors_seen) or errors[-600:] or "no reply")
@@ -203,7 +205,8 @@ class Codex(Sandboxed):
             f'[model_providers.spark]\nname = "spark"\nbase_url = "{MODEL_URL}"\n'
             'wire_api = "responses"\n')
 
-    async def run(self, session_id, prompt, work, progress, run_name, images=()):
+    async def run(self, session_id, prompt, work, progress, run_name, images=(),
+                  attach=None):
         command = ["codex", "exec"] + (["resume"] if session_id else [])
         command += ["--json", "--skip-git-repo-check"]
         for image in images:
@@ -228,7 +231,7 @@ class Codex(Sandboxed):
 
         code, errors = await self.execute(command, work, on_line, run_name,
                                           env={"CODEX_HOME": "/state"}, stdin=prompt,
-                                          images=images)
+                                          attach=attach)
         if code or failures or not texts:
             raise HarnessError("; ".join(failures) or errors[-600:] or "no reply")
         return Result(texts[-1], sid[0])
@@ -264,7 +267,7 @@ class OpenHands(Sandboxed):
     name, label, may_use_ssh = "openhands", "OpenHands", True
     sees_images = False
 
-    async def run(self, session_id, prompt, work, progress, run_name):
+    async def run(self, session_id, prompt, work, progress, run_name, attach=None):
         command = ["openhands", "--headless", "--json", "--override-with-envs"]
         if session_id:
             command += ["--resume", session_id]
@@ -291,7 +294,7 @@ class OpenHands(Sandboxed):
 
         try:
             code, errors = await self.execute(
-                command, work, on_line, run_name,
+                command, work, on_line, run_name, attach=attach,
                 env={"LLM_API_KEY": "local", "LLM_BASE_URL": MODEL_URL,
                      "LLM_MODEL": f"openai/{MODEL}", "OPENHANDS_SUPPRESS_BANNER": "1"})
         finally:

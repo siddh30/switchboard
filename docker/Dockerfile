@@ -1,7 +1,7 @@
 # The sandbox the coding harnesses run in. They see only the task folder.
 FROM node:26-bookworm-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-      git ripgrep openssh-client ca-certificates python3 python3-pytest curl >/dev/null \
+      git ripgrep openssh-client ca-certificates python3 python3-pytest curl poppler-utils >/dev/null \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 RUN npm install --silent --global opencode-ai@1.19.6 @openai/codex@0.180.0

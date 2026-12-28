@@ -21,4 +21,4 @@ def build_valve():
     return Valve(
         Store(str(data / "switchboard.db")), real_adapters(data),
         Workspaces(os.getenv("SWITCHBOARD_PROJECTS", "~/projects/switchboard"), data), tests,
-        environment=data / "environment.md")
+        environment=data / "environment.md", files_dir=data / "files")

@@ -254,18 +254,16 @@ class Switchboard(discord.Client):
         title = f"{self.valve.label(self.valve.active(key))} working"
         await self.perform(message.channel, title,
                            lambda p: self.valve.message(key, text, p, files))
+        if files:
+            shutil.rmtree(files[0].parent, ignore_errors=True)
 
     async def download(self, message):
         """This message's files, in a throwaway folder of their own."""
         folder = Path(tempfile.mkdtemp(dir=INCOMING))
         files = []
-        for number, item in enumerate(message.attachments[:5], 1):
-            if item.size > 20 * 1024 * 1024:
-                await self.post(message.channel,
-                                Reply(BOT, f"{item.filename} is over 20 MB; not passed on."))
-                continue
+        for number, item in enumerate(message.attachments, 1):
             name = re.sub(r"[^A-Za-z0-9._-]", "_", item.filename)[-60:]
-            files.append(folder / f"{number}-{name}")
+            files.append(folder / f"{message.id % 1_000_000}-{number}-{name}")
             await item.save(files[-1])
         if not files:
             shutil.rmtree(folder, ignore_errors=True)

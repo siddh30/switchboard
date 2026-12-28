@@ -19,7 +19,7 @@ class Fake:
     async def ready(self):
         return self.up
 
-    async def run(self, session_id, prompt, work, progress, run_name):
+    async def run(self, session_id, prompt, work, progress, run_name, **files):
         self.prompts.append((session_id, prompt))
         return Result(self.reply or f"{self.name} did it", session_id or f"{self.name}-1")
 
@@ -213,17 +213,32 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.valve.active(T), "hermes")
         self.assertEqual(self.valve.store.open_task(T)["id"], here)
 
-    async def test_attachments_are_passed_on_then_deleted(self):
-        folder = Path(tempfile.mkdtemp())
-        note = folder / "1-error.log"
+    async def test_attachments_stay_with_the_task_until_it_is_completed(self):
+        inbox = Path(tempfile.mkdtemp())
+        note = inbox / "7-1-error.log"
         note.write_text("boom on line 3")
         await self.valve.message(T, "what is this?", files=[note])
         self.assertIn("boom on line 3", self.a["hermes"].prompts[-1][1])
         await self.valve.choose_repo(T, "demo")
         await self.valve.transfer(T, "opencode", task_text="fix it")
-        await self.valve.message(T, "fix it")  # the hand-off carries the file along
+        await self.valve.message(T, "fix it")
         self.assertIn("boom on line 3", self.a["opencode"].prompts[-1][1])
+        folder = self.valve.shelf(T, "opencode")
+        await self.valve.message(T, "look again")  # still there, not pasted twice
+        self.assertIn("/attach/7-1-error.log", self.a["opencode"].prompts[-1][1])
+        self.assertNotIn("boom", self.a["opencode"].prompts[-1][1])
+        await self.valve.task_complete(T)
         self.assertFalse(folder.exists())
+
+    async def test_long_documents_are_read_from_the_file(self):
+        big = Path(tempfile.mkdtemp()) / "7-2-big.txt"
+        big.write_text("page\n" * 50_000)
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode")
+        await self.valve.message(T, "read this", files=[big])
+        prompt = self.a["opencode"].prompts[-1][1]
+        self.assertIn("Read it in parts", prompt)
+        self.assertLess(len(prompt), 5_000)
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")
