@@ -96,11 +96,11 @@ class Tasks:
             self.store.set_thread(thread_id, "repo", None)
             return [self._notice(f"↩️ Back with Hermes. {label} done. {where}\n{summary}".strip())]
 
-        return await self._guard(thread_id, work)
+        return await self._guard(thread_id, work, what="/task-complete")
 
     async def route_back(self, thread_id, wanted, progress=silent):
         """The user agreed: leave this task open and have Hermes look for the other one."""
-        self.asked.pop(thread_id, None)
+        self.forget_question(thread_id)
         number = re.fullmatch(r"t-0*(\d+)", wanted)
         here = self.store.open_task(thread_id)
         self.store.set_thread(thread_id, "active", DEFAULT)

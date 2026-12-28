@@ -6,11 +6,17 @@ import uuid
 
 IMAGE = os.getenv("SWITCHBOARD_IMAGE", "switchboard-sandbox")
 LINE_LIMIT = 32 * 1024 * 1024
+LABEL = "switchboard.owner"
+
+
+def owner():
+    """Which installation a container belongs to."""
+    return os.getenv("SWITCHBOARD_DATA", "~/.local/share/switchboard")
 
 
 def argv(name, command, work, state=None, read_only=False, network=True, env=None, ssh=None, attach=None,
          bridge=None, source=None):
-    args = ["docker", "run", "--rm", "-i", "--name", name,
+    args = ["docker", "run", "--rm", "-i", "--name", name, "--label", f"{LABEL}={owner()}",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024",
             "--memory", "12g",
@@ -41,6 +47,18 @@ async def kill(name):
         "docker", "kill", name, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL)
     await process.wait()
+
+
+async def sweep():
+    """Stop containers left running by a process that is gone. Returns how many."""
+    process = await asyncio.create_subprocess_exec(
+        "docker", "ps", "-q", "--filter", f"label={LABEL}={owner()}",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    output, _ = await process.communicate()
+    found = output.decode().split()
+    for container in found:
+        await kill(container)
+    return len(found)
 
 
 async def run(command, work, timeout=600, **options):

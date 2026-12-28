@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+from . import sandbox
 from .config import build_valve
 from .review import Review
 from .valve import BOT, DEFAULT, Reply
@@ -69,7 +70,7 @@ class Offer(discord.ui.View):
     """Hermes suggested another harness. Only you turn the valve."""
 
     def __init__(self, bot, harness, task_text):
-        super().__init__(timeout=3600)
+        super().__init__(timeout=None)
         self.bot, self.harness, self.task_text = bot, harness, task_text
         label = HARNESSES[harness]
         for text, style, action in (
@@ -78,7 +79,7 @@ class Offer(discord.ui.View):
             (f"Delegate to {label}", discord.ButtonStyle.secondary, "delegate"),
             ("Stay", discord.ButtonStyle.secondary, "stay"),
         ):
-            button = discord.ui.Button(label=text, style=style)
+            button = discord.ui.Button(label=text, style=style, custom_id=f"sb:offer:{action}")
             button.callback = self.choose(action)
             self.add_item(button)
 
@@ -88,6 +89,7 @@ class Offer(discord.ui.View):
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
             self.stop()
+            self.bot.answered(interaction)
             await interaction.response.edit_message(view=None)
             valve, key = self.bot.valve, str(interaction.channel.id)
             if action == "delegate":
@@ -109,11 +111,11 @@ class RouteBack(discord.ui.View):
     """A harness doesn't recognise the request. Only you decide to go back to Hermes."""
 
     def __init__(self, bot, wanted):
-        super().__init__(timeout=3600)
+        super().__init__(timeout=None)
         self.bot, self.wanted = bot, wanted
         for text, style, go in (("Yes, check with Hermes", discord.ButtonStyle.primary, True),
                                 ("No, stay here", discord.ButtonStyle.secondary, False)):
-            button = discord.ui.Button(label=text, style=style)
+            button = discord.ui.Button(label=text, style=style, custom_id=f"sb:back:{int(go)}")
             button.callback = self.choose(go)
             self.add_item(button)
 
@@ -123,13 +125,14 @@ class RouteBack(discord.ui.View):
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
             self.stop()
+            self.bot.answered(interaction)
             await interaction.response.edit_message(view=None)
             valve, key = self.bot.valve, str(interaction.channel.id)
             if go:
                 await self.bot.perform(interaction.channel, "Checking with Hermes",
                                        lambda p: valve.route_back(key, self.wanted, p))
             else:
-                valve.asked.pop(key, None)
+                valve.forget_question(key)
 
         return callback
 
@@ -138,14 +141,15 @@ class PickTask(discord.ui.View):
     """It sounded like an earlier task. Only you switch."""
 
     def __init__(self, bot, tasks, original):
-        super().__init__(timeout=3600)
+        super().__init__(timeout=None)
         self.bot, self.original = bot, original
         for number, title in tasks:
-            button = discord.ui.Button(label=title, style=discord.ButtonStyle.primary)
+            button = discord.ui.Button(label=title, style=discord.ButtonStyle.primary,
+                                       custom_id=f"sb:pick:{number}")
             button.callback = self.choose(number)
             self.add_item(button)
         button = discord.ui.Button(label="Just send my message",
-                                   style=discord.ButtonStyle.secondary)
+                                   style=discord.ButtonStyle.secondary, custom_id="sb:pick:none")
         button.callback = self.choose(None)
         self.add_item(button)
 
@@ -155,6 +159,7 @@ class PickTask(discord.ui.View):
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
             self.stop()
+            self.bot.answered(interaction)
             await interaction.response.edit_message(view=None)
             valve, key = self.bot.valve, str(interaction.channel.id)
             valve.log(thread=key, text=self.original,
@@ -174,10 +179,10 @@ class StopNow(discord.ui.View):
     """Your message waits for the current step. This cuts the step short."""
 
     def __init__(self, bot):
-        super().__init__(timeout=600)
+        super().__init__(timeout=None)
         self.bot = bot
 
-    @discord.ui.button(label="Stop now", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Stop now", style=discord.ButtonStyle.danger, custom_id="sb:stop")
     async def now(self, interaction, _):
         if interaction.user.id not in self.bot.allowed_users:
             await interaction.response.send_message("Not allowed.", ephemeral=True)
@@ -191,11 +196,12 @@ class Approve(discord.ui.View):
     """The review proposes routing notes. They apply only if you say so."""
 
     def __init__(self, bot, notes):
-        super().__init__(timeout=7 * 86400)
+        super().__init__(timeout=None)
         self.bot, self.notes = bot, notes
         for text, style, apply in (("Apply notes", discord.ButtonStyle.primary, True),
                                    ("Skip", discord.ButtonStyle.secondary, False)):
-            button = discord.ui.Button(label=text, style=style)
+            button = discord.ui.Button(label=text, style=style,
+                                       custom_id=f"sb:review:{int(apply)}")
             button.callback = self.choose(apply)
             self.add_item(button)
 
@@ -205,6 +211,7 @@ class Approve(discord.ui.View):
                 await interaction.response.send_message("Not allowed.", ephemeral=True)
                 return
             self.stop()
+            self.bot.answered(interaction)
             if apply:
                 self.bot.review.apply(self.notes)
             await interaction.response.edit_message(view=None)
@@ -221,6 +228,7 @@ class Switchboard(discord.Client):
         self.valve, self.allowed_users, self.allowed_channels = valve, users, channels
         self.tree = app_commands.CommandTree(self)
         self.review = review
+        self.notices = []
         self._register()
 
     def listening(self, channel):
@@ -230,7 +238,26 @@ class Switchboard(discord.Client):
         parent = getattr(channel, "parent_id", None)
         return channel.id in self.allowed_channels or parent in self.allowed_channels
 
+    def view(self, kind, data):
+        kinds = {"offer": Offer, "back": RouteBack, "pick": PickTask, "review": Approve}
+        return kinds[kind](self, *data)
+
+    async def ask(self, channel, text, kind, *data):
+        """Post buttons and remember them, so they still work after a restart."""
+        message = await channel.send(text, view=self.view(kind, data))
+        self.valve.store.keep_buttons(message.id, kind, data)
+
+    def answered(self, interaction):
+        self.valve.store.drop_buttons(interaction.message.id)
+
     async def setup_hook(self):
+        for message_id, kind, data in self.valve.store.buttons():
+            self.add_view(self.view(kind, data), message_id=message_id)
+        self.add_view(StopNow(self))
+        stopped = await sandbox.sweep()
+        if stopped:
+            log.info("stopped %d containers left from before", stopped)
+        self.notices = self.valve.recover()
         # Global commands, so they also work in DMs. This replaces the app's earlier set.
         await self.tree.sync()
         if self.review:
@@ -261,10 +288,16 @@ class Switchboard(discord.Client):
         if notes:
             for chunk in chunks(f"Proposed routing notes:\n{notes}"):
                 await channel.send(chunk)
-            await channel.send("Use these?", view=Approve(self, notes))
+            await self.ask(channel, "Use these?", "review", notes)
 
     async def on_ready(self):
         log.info("connected as %s", self.user)
+        notices, self.notices = self.notices, []  # on_ready also fires on reconnects
+        for thread_id, text in notices:
+            try:
+                await self.post(await self.fetch_channel(int(thread_id)), Reply(BOT, text))
+            except discord.HTTPException:
+                log.warning("could not say what was interrupted")
 
     async def post(self, channel, reply):
         """Post under the harness's name via a webhook, else prefix the name."""
@@ -290,12 +323,12 @@ class Switchboard(discord.Client):
                 await channel.send(f"**{label}**  {chunk}")
         if reply.suggestion and reply.suggestion[0] in HARNESSES:
             harness, task_text = reply.suggestion
-            await channel.send(f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
-                               view=Offer(self, harness, task_text))
+            await self.ask(channel, f"Hand this to {HARNESSES[harness]}? *{task_text[:300]}*",
+                           "offer", harness, task_text)
         if reply.tasks:
-            await channel.send("Choose one:", view=PickTask(self, reply.tasks, reply.original))
+            await self.ask(channel, "Choose one:", "pick", reply.tasks, reply.original)
         if reply.route_back:
-            await channel.send("Route back to Hermes?", view=RouteBack(self, reply.route_back))
+            await self.ask(channel, "Route back to Hermes?", "back", reply.route_back)
 
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""

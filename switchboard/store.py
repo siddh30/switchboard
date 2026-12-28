@@ -1,6 +1,8 @@
-"""SQLite state, so a restart keeps the open harness, sessions and tasks."""
+"""SQLite state, so a restart keeps everything: harness, sessions, tasks, waiting messages."""
 
+import json
 import sqlite3
+import time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS threads (
@@ -17,6 +19,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     state TEXT NOT NULL DEFAULT 'open', repo TEXT, base TEXT, summary TEXT, title TEXT
 );
 CREATE TABLE IF NOT EXISTS joined (thread_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS state (
+    thread_id TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY (thread_id, key)
+);
+CREATE TABLE IF NOT EXISTS buttons (
+    message_id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL
+);
 """
 
 
@@ -102,3 +110,36 @@ class Store:
 
     def joined(self, thread_id):
         return self._row("SELECT 1 FROM joined WHERE thread_id=?", thread_id) is not None
+
+    def get(self, thread_id, key, default=None):
+        row = self._row("SELECT value FROM state WHERE thread_id=? AND key=?", thread_id, key)
+        return json.loads(row[0]) if row else default
+
+    def put(self, thread_id, key, value):
+        self.db.execute("INSERT OR REPLACE INTO state VALUES (?, ?, ?)",
+                        (thread_id, key, json.dumps(value)))
+
+    def take(self, thread_id, key, default=None):
+        value = self.get(thread_id, key, default)
+        self.db.execute("DELETE FROM state WHERE thread_id=? AND key=?", (thread_id, key))
+        return value
+
+    def append(self, thread_id, key, *items):
+        self.put(thread_id, key, self.get(thread_id, key, []) + list(items))
+
+    def threads_with(self, *keys):
+        marks = ",".join("?" * len(keys))
+        return [r[0] for r in self.db.execute(
+            f"SELECT DISTINCT thread_id FROM state WHERE key IN ({marks})", keys)]
+
+    def keep_buttons(self, message_id, kind, data):
+        self.db.execute("INSERT OR REPLACE INTO buttons VALUES (?, ?, ?, ?)",
+                        (str(message_id), kind, json.dumps(data), int(time.time())))
+
+    def drop_buttons(self, message_id):
+        self.db.execute("DELETE FROM buttons WHERE message_id=?", (str(message_id),))
+
+    def buttons(self, max_age=7 * 86400):
+        self.db.execute("DELETE FROM buttons WHERE at<?", (int(time.time()) - max_age,))
+        return [(int(r["message_id"]), r["kind"], json.loads(r["data"]))
+                for r in self.db.execute("SELECT * FROM buttons")]

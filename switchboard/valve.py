@@ -40,7 +40,6 @@ class Valve(MidTurn, Turns, Tasks):
         self.locks = defaultdict(asyncio.Lock)
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
-        self.pending = {}  # thread_id -> action waiting to hear which project
         self.intent, self.journal = intent, journal
         self.routing = routing  # notes from the weekly review that you approved
         self.reading = defaultdict(asyncio.Lock)  # keeps quick messages in order
@@ -49,9 +48,6 @@ class Valve(MidTurn, Turns, Tasks):
         self.files_dir = Path(files_dir or tempfile.mkdtemp())
         self.settle = 2.0  # seconds to gather messages before restarting a harness
         self.live = {}  # thread_id -> (harness, Steering) for a turn that can be steered
-        self.queued = {}  # thread_id -> messages sent while something was running
-        self.queued_files = {}  # thread_id -> files that came with them
-        self.asked = {}  # thread_id -> what to check with Hermes, waiting for yes or no
 
     # --- small helpers ---
     def active(self, thread_id):
@@ -98,20 +94,48 @@ class Valve(MidTurn, Turns, Tasks):
         self.log(thread=thread_id, context=context, text=text, label=label)
         return label
 
-    async def _guard(self, thread_id, work, retry=None):
+    def forget_question(self, thread_id):
+        self.store.take(thread_id, "asked")
+
+    def _queued_files(self, thread_id):
+        """Files that arrived while something was running."""
+        return attachments.kept(self.files_dir / f"queued-{thread_id}")
+
+    def recover(self):
+        """After a restart: what was cut off. Nothing is run again on its own."""
+        notices = []
+        for thread_id in self.store.threads_with("running", "queued", "added"):
+            if not thread_id.isdigit():
+                continue  # the terminal shares this database
+            running = self.store.take(thread_id, "running")
+            unsent = self.store.take(thread_id, "queued", []) + self.store.take(thread_id, "added", [])
+            text = "⚠️ I restarted."
+            if running:
+                text = (f"⚠️ I restarted while {self.label(running['harness'])} was working on: "
+                        f"{running['what'][:300]}\nIt did not finish. Files already written are "
+                        "kept; send the request again to carry on.")
+            if unsent:
+                text += "\nNot passed on, send again if still wanted: " + " / ".join(unsent)[:700]
+            notices.append((thread_id, text))
+        return notices
+
+    async def _guard(self, thread_id, work, retry=None, what=""):
         """One action per thread at a time, cancellable with stop()."""
         if self.busy(thread_id):
             return [self._notice("⏳ Still working on your last request. /stop to cancel it.")]
         async with self.locks[thread_id]:
+            if what:
+                self.store.put(thread_id, "running",
+                               {"what": what, "harness": self.active(thread_id)})
             task = self.running[thread_id] = asyncio.ensure_future(work())
             try:
                 replies = await task
                 # A hand-off already in flight goes first; the queue follows it.
-                if self.queued.get(thread_id) and not any(r.then for r in replies):
-                    replies[-1].then = "\n".join(self.queued.pop(thread_id))
+                if not any(r.then for r in replies):
+                    replies[-1].then = "\n".join(self.store.take(thread_id, "queued", [])) or None
                 return replies
             except NeedProject:
-                self.pending[thread_id] = retry
+                self.store.put(thread_id, "retry", retry)
                 names = self.workspaces.names()
                 if not names:
                     text = "You have no projects yet. /repo new:True creates one."
@@ -125,8 +149,9 @@ class Valve(MidTurn, Turns, Tasks):
                         f"Open: {self.label(self.active(thread_id))}")
             finally:
                 self.running.pop(thread_id, None)
-            dropped = self.queued.pop(thread_id, None)
-            self.queued_files.pop(thread_id, None)
+                self.store.take(thread_id, "running")
+            dropped = self.store.take(thread_id, "queued")
+            attachments.discard(self.files_dir / f"queued-{thread_id}")
             if dropped:
                 text += "\nNot passed on, send again if still wanted: " + " / ".join(dropped)[:500]
             return [self._notice(text)]
@@ -142,15 +167,16 @@ class Valve(MidTurn, Turns, Tasks):
         replies = await self.interject(thread_id, text, files)
         if replies is not None:
             return replies
-        files = list(files) + self.queued_files.pop(thread_id, [])
-        retry = self.pending.pop(thread_id, None)
+        files = list(files) + self._queued_files(thread_id)
+        retry = self.store.take(thread_id, "retry")
         if retry and self.active(thread_id) == DEFAULT:
             project = named_project(text, self.workspaces.names())
             if project:
                 self._use(thread_id, project)
-                return await retry(progress)
+                action, target, *rest = retry
+                return await getattr(self, action)(thread_id, target, *rest, progress)
 
-        asked = self.asked.pop(thread_id, None)
+        asked = self.store.take(thread_id, "asked")
         if asked and self.active(thread_id) != DEFAULT:
             if YES.fullmatch(text):
                 return await self.route_back(thread_id, asked, progress)
@@ -181,7 +207,8 @@ class Valve(MidTurn, Turns, Tasks):
             route_back = None
             match = name != DEFAULT and CHECK_HERMES.search(reply)
             if match:
-                route_back = self.asked[thread_id] = match.group(1)
+                route_back = match.group(1)
+                self.store.put(thread_id, "asked", route_back)
                 reply = CHECK_HERMES.sub("", reply).strip() or (
                     "I don't see that in this task. Do you want me to route back to Hermes to "
                     "check for it?")
@@ -190,7 +217,7 @@ class Valve(MidTurn, Turns, Tasks):
             replies = [Reply(name, reply, suggestion, route_back=route_back)]
             return replies + await self._after_work(thread_id, name, progress)
 
-        return await self._guard(thread_id, work)
+        return await self._guard(thread_id, work, what=text)
 
     async def _brief(self, thread_id, source, progress, request=None):
         if not self.store.session(self._key(thread_id, source), source):
@@ -254,8 +281,8 @@ class Valve(MidTurn, Turns, Tasks):
                 notice.text += f"\n{self.label(target)} is ready. What should it work on?"
             return [notice]
 
-        return await self._guard(
-            thread_id, work, lambda p: self.transfer(thread_id, target, fresh, task_text, p))
+        return await self._guard(thread_id, work, ["transfer", target, fresh, task_text],
+                                 task_text or f"moving to {self.label(target)}")
 
     async def delegate(self, thread_id, target, task_text, progress=silent):
         """Hand one approved task to a harness; you stay with Hermes."""
@@ -273,8 +300,7 @@ class Valve(MidTurn, Turns, Tasks):
             self.store.add_note(thread_id, DEFAULT, report)
             return [Reply(target, text)] + after
 
-        return await self._guard(
-            thread_id, work, lambda p: self.delegate(thread_id, target, task_text, p))
+        return await self._guard(thread_id, work, ["delegate", target, task_text], task_text)
 
     async def reset_harness(self, thread_id):
         async def work():

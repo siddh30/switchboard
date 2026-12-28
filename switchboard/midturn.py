@@ -1,7 +1,6 @@
 """Messages that arrive while something is running."""
 
 import shutil
-from pathlib import Path
 
 from . import files as attachments
 from .prompts import MIDTASK
@@ -16,9 +15,9 @@ class MidTurn:
         if files:
             folder = self.files_dir / f"queued-{thread_id}"
             folder.mkdir(parents=True, exist_ok=True)
-            kept = self.queued_files.setdefault(thread_id, [])
-            kept += [Path(shutil.move(f, folder / f.name)) for f in files]
-        self.queued.setdefault(thread_id, []).append(text)
+            for f in files:
+                shutil.move(f, folder / f.name)
+        self.store.append(thread_id, "queued", text)
         return [Reply(BOT, "📥 Got it. I'll pass that on next.", ack=True)]
 
     async def interject(self, thread_id, text, files=()):
@@ -57,6 +56,7 @@ class MidTurn:
             paths = [str(image.relative_to(self.files_dir)) for image in images]
         labelled = MIDTASK + text if getattr(adapter, "steers", False) else text
         steering.add(labelled, paths, urgent, raw=text)
+        self.store.append(thread_id, "added", text)  # in case of a restart mid-turn
         if urgent:
             return [Reply(BOT, f"🛑 Stopping {self.label(name)} to take that in.", ack=True,
                           urgent=True)]

@@ -127,9 +127,10 @@ class Turns:
             finally:
                 if steering:
                     self.live.pop(thread_id, None)
+                    self.store.take(thread_id, "added")
                     # Anything it never read becomes the next turn.
                     if steering.unread():
-                        self.queued.setdefault(thread_id, []).extend(steering.unread())
+                        self.store.append(thread_id, "queued", *steering.unread())
         self.store.set_session(key, name, result.session_id)
         self.store.clear_notes(key, name)
         return result.text

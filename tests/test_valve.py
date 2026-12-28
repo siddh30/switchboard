@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from switchboard import bot
 from switchboard.adapters import (Codex, HarnessError, OpenCode, OpenHands, Result,
                                   Steering)
 from switchboard.review import Review
@@ -378,6 +379,69 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         self.a["hermes"].run = boom
         with self.assertLogs("switchboard.valve"):
             self.assertIn("model down", (await self.valve.message(T, "hi"))[0].text)
+
+
+class RestartTest(unittest.IsolatedAsyncioTestCase):
+    """A new Valve on the same database stands in for a restarted bot."""
+
+    def valve(self):
+        adapters = {"hermes": Fake("hermes", sandboxed=False), "opencode": Fake("opencode")}
+        return Valve(self.store, adapters, FakeSpaces(), files_dir=self.files)
+
+    def setUp(self):
+        self.store, self.files = Store(), Path(tempfile.mkdtemp())
+
+    async def test_says_what_was_cut_off_and_runs_nothing(self):
+        first = self.valve()
+
+        async def hang(*_, **__):
+            await asyncio.sleep(30)
+
+        first.adapters["hermes"].run = hang
+        running = asyncio.create_task(first.message("1", "plan my week"))
+        await asyncio.sleep(0.01)
+        first.queue("1", "and Sunday too")
+        second = self.valve()
+        [(thread, notice)] = second.recover()
+        self.assertEqual(thread, "1")
+        self.assertIn("plan my week", notice)
+        self.assertIn("and Sunday too", notice)
+        self.assertEqual(second.adapters["hermes"].prompts, [])
+        self.assertEqual(second.recover(), [])
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+    async def test_a_finished_turn_leaves_nothing_to_report(self):
+        await self.valve().message("1", "hi")
+        self.assertEqual(self.valve().recover(), [])
+
+    async def test_a_pending_project_question_survives(self):
+        await self.valve().transfer("1", "opencode")
+        second = self.valve()
+        await second.message("1", "the demo one")
+        self.assertEqual(second.active("1"), "opencode")
+
+    async def test_the_check_with_hermes_question_survives(self):
+        first = self.valve()
+        await first.choose_repo("1", "demo")
+        await first.transfer("1", "opencode")
+        first.adapters["opencode"].reply = "Not in this task.\nCHECK_HERMES: the invoices"
+        await first.message("1", "pick up the invoices")
+        second = self.valve()
+        await second.message("1", "no")
+        self.assertEqual(second.adapters["opencode"].prompts, [])
+
+
+class ButtonTest(unittest.IsolatedAsyncioTestCase):
+    async def test_every_set_of_buttons_outlives_a_restart(self):
+        client = bot.Switchboard(Valve(Store(), {}, FakeSpaces()), {1}, set())
+        saved = [("offer", ["codex", "review it"]), ("back", ["invoices"]),
+                 ("pick", [[[3, "t-003 · fix"]], "go on"]), ("review", ["- a rule"])]
+        for number, (kind, data) in enumerate(saved, 1):
+            client.valve.store.keep_buttons(number, kind, data)
+        for _, kind, data in client.valve.store.buttons():
+            self.assertTrue(client.view(kind, data).is_persistent(), kind)
+        self.assertTrue(bot.StopNow(client).is_persistent())
 
 
 class ReviewTest(unittest.IsolatedAsyncioTestCase):
