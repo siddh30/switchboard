@@ -234,9 +234,12 @@ class ConfirmReset(discord.ui.View):
             return
         self.stop()
         await interaction.response.edit_message(content="Resetting...", view=None)
-        result = await self.bot.reset_thread(interaction.channel)
-        try:  # Discord stops allowing this edit after 15 minutes
-            await interaction.edit_original_response(content=result)
+        problem = await self.bot.reset_thread(interaction.channel)
+        try:  # Discord stops allowing changes to it after 15 minutes
+            if problem:
+                await interaction.edit_original_response(content=problem)
+            else:  # leave nothing behind in the emptied thread
+                await interaction.delete_original_response()
         except discord.HTTPException:
             log.info("the reset finished too late to report")
 
@@ -375,7 +378,9 @@ class Switchboard(discord.Client):
             await self.ask(channel, "Route back to Hermes?", "back", reply.route_back)
 
     async def reset_thread(self, thread):
-        """Forget the conversations, then delete the messages, many at a time."""
+        """Forget the conversations, then delete the messages, many at a time.
+
+        Returns what went wrong, or nothing."""
         key = str(thread.id)
         if key in self.clearing:
             return "Already resetting this thread. Let it finish."
@@ -383,7 +388,7 @@ class Switchboard(discord.Client):
             return "Still working on your last request. /stop it first. Nothing was changed."
         self.clearing.add(key)
         try:
-            reply = (await self.valve.reset_thread(key))[0]
+            await self.valve.reset_thread(key)
             await thread.purge(limit=None, check=lambda m: not m.pinned and not m.is_system())
             # Discord's own notices can't go in bulk, and some can't be deleted at all.
             async for message in thread.history(limit=None):
@@ -401,7 +406,7 @@ class Switchboard(discord.Client):
         finally:
             self.clearing.discard(key)
         await self.refresh_status(thread)
-        return f"{reply.text}\n{problem}".strip()
+        return problem
 
     async def refresh_status(self, channel):
         """Update a status line that survived a clear. Never post a new one."""

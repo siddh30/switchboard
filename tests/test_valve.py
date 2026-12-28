@@ -532,7 +532,7 @@ class ResetThreadTest(unittest.IsolatedAsyncioTestCase):
         thread = mock.Mock(id=1, purge=purge, history=history, send=mock.AsyncMock(),
                            get_partial_message=mock.Mock(return_value=status))
         client = bot.Switchboard(valve, {1}, set())
-        self.assertIn("Fresh start", await client.reset_thread(thread))
+        self.assertEqual(await client.reset_thread(thread), "")
         self.assertEqual(deleted, messages[:1])
         messages[2].delete.assert_awaited_once()
         messages[1].delete.assert_not_awaited()
