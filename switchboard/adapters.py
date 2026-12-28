@@ -358,7 +358,9 @@ class OpenHands(Sandboxed):
             code, errors = await self.execute(
                 command, work, on_line, run_name, attach=attach,
                 env={"LLM_API_KEY": "local", "LLM_BASE_URL": MODEL_URL,
-                     "LLM_MODEL": f"openai/{MODEL}", "OPENHANDS_SUPPRESS_BANNER": "1"})
+                     "LLM_MODEL": f"openai/{MODEL}", "OPENHANDS_SUPPRESS_BANNER": "1",
+                     "PYTHONUNBUFFERED": "1"  # steps must be reported as they happen
+                     })
         finally:
             (self.state / f"{run_name}.txt").unlink(missing_ok=True)
         if code or not texts:
