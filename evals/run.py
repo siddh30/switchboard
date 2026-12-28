@@ -8,6 +8,7 @@ Run it after upgrading a harness, the model or vLLM.
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ def project(files):
     folder = Path(tempfile.mkdtemp())
     for name, text in files.items():
         (folder / name).write_text(text)
-    subprocess.run("git init -q && git add -A && git -c user.name=e -c user.email=e@e commit -qm x",
+    subprocess.run("git init -q && git add -A && git -c user.name=e -c user.email=e@e commit --allow-empty -qm x",
                    shell=True, cwd=folder, check=True)
     return folder
 
@@ -111,6 +112,7 @@ CHECKS = {
 
 
 async def main(wanted):
+    os.environ["SWITCHBOARD_SSH"] = "0"  # throwaway folders need no access to your machines
     adapters = real_adapters(Path(tempfile.mkdtemp()))
     failed = 0
     for name in wanted or [*CHECKS, "intent"]:
