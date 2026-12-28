@@ -1,4 +1,5 @@
 import asyncio
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -211,6 +212,18 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
         await self.valve.message(T, "yes")
         self.assertEqual(self.valve.active(T), "hermes")
         self.assertEqual(self.valve.store.open_task(T)["id"], here)
+
+    async def test_attachments_are_passed_on_then_deleted(self):
+        folder = Path(tempfile.mkdtemp())
+        note = folder / "1-error.log"
+        note.write_text("boom on line 3")
+        await self.valve.message(T, "what is this?", files=[note])
+        self.assertIn("boom on line 3", self.a["hermes"].prompts[-1][1])
+        await self.valve.choose_repo(T, "demo")
+        await self.valve.transfer(T, "opencode", task_text="fix it")
+        await self.valve.message(T, "fix it")  # the hand-off carries the file along
+        self.assertIn("boom on line 3", self.a["opencode"].prompts[-1][1])
+        self.assertFalse(folder.exists())
 
     def test_spoken_project_names_match(self):
         self.assertEqual(named_project("clean up Spark Hub", ["demo", "spark-hub"]), "spark-hub")

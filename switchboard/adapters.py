@@ -79,11 +79,15 @@ class Hermes:
     async def ready(self):
         return shutil.which("hermes") is not None and await asyncio.to_thread(model_up)
 
-    async def run(self, session_id, prompt, work, progress, run_name):
+    async def run(self, session_id, prompt, work, progress, run_name, images=()):
         args = ["hermes", "chat", "--query-file", "-", "--format", "stream-json",
                 "--in", str(self.cwd), "-t", self.toolsets]
         if session_id:
             args += ["--resume", session_id]
+        if images:
+            args += ["--image", str(images[0])]
+            if len(images) > 1:
+                prompt += "\n\nMore images to look at: " + ", ".join(map(str, images[1:]))
         final = {}
 
         async def on_line(line):
@@ -125,9 +129,11 @@ class Sandboxed:
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         return await process.wait() == 0 and await asyncio.to_thread(model_up)
 
-    async def execute(self, command, work, on_line, run_name, env=None, stdin=None):
+    async def execute(self, command, work, on_line, run_name, env=None, stdin=None,
+                      images=()):
         args = sandbox.argv(run_name, command, work, state=self.state,
-                            read_only=self.read_only, env=env, ssh=self.ssh)
+                            read_only=self.read_only, env=env, ssh=self.ssh,
+                            attach=images[0].parent if images else None)
 
         async def stop(process):
             await sandbox.kill(run_name)
@@ -147,14 +153,18 @@ class OpenCode(Sandboxed):
                 "npm": "@ai-sdk/openai-compatible", "name": "Spark",
                 "options": {"baseURL": MODEL_URL, "apiKey": "local"},
                 "models": {MODEL: {"name": MODEL, "tool_call": True,
+                                   "attachment": True,
+                                   "modalities": {"input": ["text", "image"], "output": ["text"]},
                                    "limit": {"context": 200000, "output": 16000}}}}},
         }
         (self.state / "opencode.json").write_text(json.dumps(config, indent=1))
 
-    async def run(self, session_id, prompt, work, progress, run_name):
+    async def run(self, session_id, prompt, work, progress, run_name, images=()):
         command = ["opencode", "run", "--format", "json", "--auto"]
         if session_id:
             command += ["--session", session_id]
+        for image in images:
+            command += ["--file", f"/attach/{image.name}"]
         texts, errors_seen, sid = [], [], [session_id]
 
         async def on_line(line):
@@ -174,7 +184,7 @@ class OpenCode(Sandboxed):
                 errors_seen.append(json.dumps(event.get("error"))[:600])
 
         code, errors = await self.execute(
-            command, work, on_line, run_name, stdin=prompt,
+            command, work, on_line, run_name, stdin=prompt, images=images,
             env={"OPENCODE_CONFIG": "/state/opencode.json"})
         if code or errors_seen or not texts:
             raise HarnessError("; ".join(errors_seen) or errors[-600:] or "no reply")
@@ -194,9 +204,11 @@ class Codex(Sandboxed):
             f'[model_providers.spark]\nname = "spark"\nbase_url = "{MODEL_URL}"\n'
             'wire_api = "responses"\n')
 
-    async def run(self, session_id, prompt, work, progress, run_name):
+    async def run(self, session_id, prompt, work, progress, run_name, images=()):
         command = ["codex", "exec"] + (["resume"] if session_id else [])
         command += ["--json", "--skip-git-repo-check"]
+        for image in images:
+            command.append(f"--image=/attach/{image.name}")
         command += [session_id, "-"] if session_id else ["-"]
         texts, failures, sid = [], [], [session_id]
 
@@ -216,7 +228,8 @@ class Codex(Sandboxed):
                 await progress(f"running {item.get('command', '')}")
 
         code, errors = await self.execute(command, work, on_line, run_name,
-                                          env={"CODEX_HOME": "/state"}, stdin=prompt)
+                                          env={"CODEX_HOME": "/state"}, stdin=prompt,
+                                          images=images)
         if code or failures or not texts:
             raise HarnessError("; ".join(failures) or errors[-600:] or "no reply")
         return Result(texts[-1], sid[0])
@@ -250,6 +263,7 @@ class JsonObjects:
 
 class OpenHands(Sandboxed):
     name, label, may_use_ssh = "openhands", "OpenHands", True
+    sees_images = False
 
     async def run(self, session_id, prompt, work, progress, run_name):
         command = ["openhands", "--headless", "--json", "--override-with-envs"]

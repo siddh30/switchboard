@@ -3,7 +3,11 @@
 import asyncio
 import logging
 import os
+import re
+import shutil
+import tempfile
 import time
+from pathlib import Path
 
 import discord
 from discord import app_commands
@@ -12,6 +16,7 @@ from .config import build_valve
 from .valve import BOT, DEFAULT, Reply
 
 log = logging.getLogger(__name__)
+INCOMING = Path(tempfile.gettempdir()) / f"switchboard-incoming-{os.getuid()}"
 NO_PINGS = discord.AllowedMentions.none()
 HARNESSES = {"opencode": "OpenCode", "codex": "Codex", "openhands": "OpenHands"}
 
@@ -220,7 +225,9 @@ class Switchboard(discord.Client):
                                    lambda p, text=reply.then: self.valve.message(key, text, p))
 
     async def on_message(self, message):
-        if message.author.bot or message.webhook_id or not message.content:
+        if message.author.bot or message.webhook_id:
+            return
+        if not message.content and not message.attachments:
             return
         if message.author.id not in self.allowed_users:
             return
@@ -233,12 +240,36 @@ class Switchboard(discord.Client):
         for mention in (f"<@{self.user.id}>", f"<@!{self.user.id}>"):
             text = text.replace(mention, "")
         text = text.strip()
-        if not text:
+        if not text and not message.attachments:
             await self.post(message.channel, Reply(BOT, self.valve.status(key)))
             return
+        text = text or "Look at what I attached."
+        files = []
+        if message.attachments and not self.valve.busy(key):
+            try:
+                files = await self.download(message)
+            except (discord.HTTPException, OSError) as error:
+                await self.post(message.channel, Reply(BOT, f"⚠️ Couldn't read that file: {error}"))
+                return
         title = f"{self.valve.label(self.valve.active(key))} working"
         await self.perform(message.channel, title,
-                           lambda p: self.valve.message(key, text, p))
+                           lambda p: self.valve.message(key, text, p, files))
+
+    async def download(self, message):
+        """This message's files, in a throwaway folder of their own."""
+        folder = Path(tempfile.mkdtemp(dir=INCOMING))
+        files = []
+        for number, item in enumerate(message.attachments[:5], 1):
+            if item.size > 20 * 1024 * 1024:
+                await self.post(message.channel,
+                                Reply(BOT, f"{item.filename} is over 20 MB; not passed on."))
+                continue
+            name = re.sub(r"[^A-Za-z0-9._-]", "_", item.filename)[-60:]
+            files.append(folder / f"{number}-{name}")
+            await item.save(files[-1])
+        if not files:
+            shutil.rmtree(folder, ignore_errors=True)
+        return files
 
     async def command(self, interaction, title, action):
         if interaction.user.id not in self.allowed_users:
@@ -309,6 +340,8 @@ class Switchboard(discord.Client):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    shutil.rmtree(INCOMING, ignore_errors=True)  # nothing survives a restart
+    INCOMING.mkdir(mode=0o700)
     valve = build_valve()
     token = os.getenv("DISCORD_TOKEN")
     users = ids(os.getenv("ALLOWED_USER_IDS", ""))

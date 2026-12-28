@@ -6,6 +6,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from . import files as attachments
+
 DEFAULT = "hermes"
 BOT = "switchboard"
 log = logging.getLogger(__name__)
@@ -97,6 +99,7 @@ class Valve:
         self.slots = asyncio.Semaphore(limit)
         self.running = {}  # thread_id -> asyncio task, for /stop
         self.pending = {}  # thread_id -> action waiting to hear which project
+        self.held = {}  # thread_id -> files from your latest message, until used
         self.asked = {}  # thread_id -> what to check with Hermes, waiting for yes or no
 
     # --- small helpers ---
@@ -105,6 +108,12 @@ class Valve:
 
     def label(self, name):
         return self.adapters[name].label if name in self.adapters else "Switchboard"
+
+    def hold(self, thread_id, files):
+        """Keep only the newest message's files; whatever was there is deleted."""
+        attachments.discard(self.held.pop(thread_id, None))
+        if files:
+            self.held[thread_id] = list(files)
 
     def busy(self, thread_id):
         return self.locks[thread_id].locked()
@@ -146,7 +155,7 @@ class Valve:
             task.cancel()
         return [self._notice("Stopping..." if task else "Nothing is running here.")]
 
-    async def _turn(self, thread_id, name, text, progress):
+    async def _turn(self, thread_id, name, text, progress, files=()):
         """One turn with one harness: background notes first, then the message."""
         adapter = self.adapters[name]
         task = self.store.open_task(thread_id)
@@ -183,10 +192,19 @@ class Valve:
                 f"Projects on the Spark: {projects}, in {self.workspaces.root}. The coding harnesses can open them "
                 "themselves. For coding work, never ask for a path, file contents or errors, "
                 "and do not search for their files: just end with the SUGGEST line.")
+        images = []
+        if files:
+            images, described = await attachments.prepare(files)
+            if images and not getattr(adapter, "sees_images", True):
+                described += f"\nYou cannot view images; tell the user if you need to."
+                images = []
+            parts.append(described)
         parts.append(f"The user's message:\n{text}" if parts and not summarizing else text)
         run_name = f"sb-{name}-{abs(hash((thread_id, asyncio.get_running_loop().time()))):x}"[:60]
         async with self.slots:
-            result = await adapter.run(session_id, "\n\n".join(parts), work, progress, run_name)
+            extra = {"images": images} if images else {}
+            result = await adapter.run(session_id, "\n\n".join(parts), work, progress, run_name,
+                                       **extra)
         self.store.set_session(key, name, result.session_id)
         self.store.clear_notes(key, name)
         return result.text
@@ -212,7 +230,10 @@ class Valve:
         return [self._notice("\n".join(lines))]
 
     # --- actions ---
-    async def message(self, thread_id, text, progress=silent):
+    async def message(self, thread_id, text, progress=silent, files=None):
+        """files is a list for what you sent, or None for a hand-off that reuses it."""
+        if files is not None and not self.busy(thread_id):
+            self.hold(thread_id, files)
         retry = self.pending.pop(thread_id, None)
         if retry and self.active(thread_id) == DEFAULT:
             project = named_project(text, self.workspaces.names())
@@ -242,7 +263,9 @@ class Valve:
 
         async def work():
             name = self.active(thread_id)
-            reply = await self._turn(thread_id, name, text, progress)
+            reply = await self._turn(thread_id, name, text, progress, self.held.get(thread_id, ()))
+            if name != DEFAULT:
+                self.hold(thread_id, None)  # delivered
             suggestion = None
             if name == DEFAULT:
                 match = SUGGESTION.search(reply)
@@ -371,7 +394,9 @@ class Valve:
             if not await self.adapters[target].ready():
                 raise RuntimeError(f"Couldn't reach {self.label(target)}.")
             await self._ensure_task(thread_id, task_text)
-            text = await self._turn(thread_id, target, task_text, progress)
+            text = await self._turn(thread_id, target, task_text, progress,
+                                    self.held.get(thread_id, ()))
+            self.hold(thread_id, None)
             after = await self._after_work(thread_id, target, progress)
             report = f"{self.label(target)} was asked: {task_text}\nIt reported:\n{text}"
             report += "".join(f"\n{r.text}" for r in after)
