@@ -22,8 +22,10 @@ log = logging.getLogger(__name__)
 INCOMING = Path(tempfile.gettempdir()) / f"switchboard-incoming-{os.getuid()}"
 NO_PINGS = discord.AllowedMentions.none()
 HARNESSES = {"opencode": "OpenCode", "codex": "Codex", "openhands": "OpenHands"}
-# Pictures for replies posted under a harness's name. Without one, Discord's default is used.
-AVATARS = {"opencode": "https://opencode.ai/web-app-manifest-512x512.png"}
+# Discord's own avatar in a colour per harness, so you can tell who is answering.
+AVATARS = {name: f"https://cdn.discordapp.com/embed/avatars/{number}.png"
+           for name, number in {"hermes": 3, "opencode": 2,  # yellow, green
+                                "codex": 4, "openhands": 5}.items()}  # red, pink
 
 
 def ids(value):
