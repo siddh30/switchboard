@@ -416,6 +416,10 @@ class Switchboard(discord.Client):
         except discord.HTTPException:
             log.info("could not update a reset confirmation")
 
+    def status_line(self, key):
+        """Only who is open. /status gives the project and task when you ask."""
+        return f"Active: {self.valve.label(self.valve.active(key))}"
+
     async def refresh_status(self, channel):
         """Update a status line that survived a clear. Never post a new one."""
         key = str(channel.id)
@@ -423,7 +427,7 @@ class Switchboard(discord.Client):
         if not message_id:
             return
         try:
-            await channel.get_partial_message(int(message_id)).edit(content=self.valve.status(key))
+            await channel.get_partial_message(int(message_id)).edit(content=self.status_line(key))
         except discord.NotFound:
             self.valve.store.set_thread(key, "status_message_id", None)
         except discord.HTTPException:
@@ -432,7 +436,7 @@ class Switchboard(discord.Client):
     async def update_status(self, channel):
         """Keep one pinned message saying who is open. Skipped without permission."""
         key = str(channel.id)
-        text, message_id = self.valve.status(key), self.valve.store.thread(key)["status_message_id"]
+        text, message_id = self.status_line(key), self.valve.store.thread(key)["status_message_id"]
         try:
             if message_id:
                 try:

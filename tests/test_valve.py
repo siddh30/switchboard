@@ -168,7 +168,8 @@ class ValveTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_harness_speaks_even_with_nothing_to_go_on(self):
         await self.valve.choose_repo(T, "demo")
         [notice] = await self.valve.transfer(T, "opencode")
-        self.assertIn("ask what to do next", notice.then)
+        self.assertIn("ask what to work on", notice.then)
+        self.assertNotIn("demo", notice.then + notice.text)
 
     async def test_reset_thread_keeps_older_tasks_for_hermes(self):
         await self.code()

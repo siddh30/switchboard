@@ -287,20 +287,19 @@ class Valve(MidTurn, Turns, Tasks):
             brief = await self._open(thread_id, target, fresh, progress, task_text)
             self.log(thread=thread_id, event="transfer", to=target, fresh=fresh,
                      suggested=bool(task_text))
-            task = self.store.open_task(thread_id)
             mode = "fresh session" if fresh else "with context" if brief else "no context yet"
-            text = (f"🔀 Transferred to {self.label(target)} ({mode}) · {task['repo']} · "
-                    f"t-{task['id']:03d}\nHermes is out until /task-complete.")
+            text = (f"🔀 Transferred to {self.label(target)} ({mode}).\n"
+                    "Hermes is out until /task-complete.")
             notice = self._notice(f"{text}\n{brief}" if brief else text)
             # The new harness always speaks next: on your request, or to ask what to do.
             if self.store.get(thread_id, "unchosen"):
                 projects = ", ".join(n for n in self.workspaces.names() if n != "scratch")
-                notice.text = (f"🔀 Transferred to {self.label(target)} ({mode}).\n"
-                               "Hermes is out until /task-complete.")
                 notice.then = NO_PROJECT.format(projects=projects or "none") + (
                     DO_IT.format(request=task_text) if task_text else WHAT_NEXT)
             else:
-                notice.then = task_text or CHECK_IN.format(repo=task["repo"])
+                notice.then = task_text or CHECK_IN.format(
+                    ask="say what you understand is wanted and ask what to do next" if brief
+                    else "ask what to work on")
             return [notice]
 
         return await self._guard(thread_id, work, ["transfer", target, fresh, task_text],

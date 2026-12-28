@@ -216,5 +216,5 @@ class Tasks:
         if request:
             return f"{request}\n(Project: {project}. The user added: {text})"
         if len(text.split()) <= 4:  # only the project's name, nothing to do yet
-            return CHECK_IN.format(repo=project)
+            return CHECK_IN.format(ask="ask what to work on")
         return text

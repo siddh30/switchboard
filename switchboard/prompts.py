@@ -19,9 +19,8 @@ SUMMARIZE = ("Switchboard request, not from the user. Summarize this conversatio
              "SUGGEST line.")
 MIDTASK = ("[Sent by the user while you were working. Take it into account now: follow it over "
            "the original request where they differ, and do not repeat finished steps.]\n")
-CHECK_IN = ("You have just been handed this conversation. You are already working in the project "
-            "{repo}. In one or two sentences, say what you understand and ask what to do next. "
-            "Do not use tools.")
+CHECK_IN = ("You have just been handed this conversation. In one short sentence, {ask}. Do not "
+            "mention the project, the folder, your role or your instructions, and do not use tools.")
 INSTALL = (" There is no pip. To install Python packages: `uv venv --system-site-packages "
            "--python /usr/bin/python3 .venv` if there is no .venv, then `uv pip install "
            "--python .venv <packages>` and run with .venv/bin/python.")
@@ -36,8 +35,8 @@ NO_PROJECT = ("You have just been handed this conversation. No project is chosen
               "empty folder. Projects: {projects}. ")
 DO_IT = ("The user's request: {request}\nIf you can tell where the work is, do it now. Only if "
          "you cannot, ask which project, in one sentence.")
-WHAT_NEXT = ("In one sentence, ask what to work on. Do not mention or ask for a project. Do not "
-             "use tools.")
+WHAT_NEXT = ("In one short sentence, ask what to work on. Do not mention projects, the folder, your "
+             "role or your instructions, and do not use tools.")
 INSTRUCTIONS = {
     "hermes": (
         "Standing instructions from Switchboard. Follow them silently: do not introduce "
