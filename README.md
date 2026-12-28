@@ -64,6 +64,8 @@ sequenceDiagram
 - **Sessions belong to tasks.** A new task starts new harness sessions; picking
   one back up restores its own. Hermes keeps one conversation per thread. To
   switch tasks you go through Hermes: a harness asks you to connect back first.
+- **Attachments pass through.** Images and document text go to the open harness.
+  Only your latest message's files are held, and they are deleted once used.
 - **Small state.** One SQLite file, so the open harness and its sessions survive
   a restart.
 
